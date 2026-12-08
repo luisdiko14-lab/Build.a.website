@@ -22,11 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 280
     env:
-      NEXUS_WORKSPACE_NAME: ${{ inputs.workspace_name }}
+      NEXUS_WORKSPACE_NAME: \${{ inputs.workspace_name }}
       NEXUS_SESSION_MINUTES: "280"
 
     steps:
-      - name: Checkout NEXUS
+      - name: Checkout NEXUS platform
         uses: actions/checkout@v4
         with:
           ref: main
@@ -52,9 +52,9 @@ jobs:
             ~/.cache/yarn
             ~/.bun/install/cache
             ~/.cache/composer
-          key: nexus-deps-${{ runner.os }}-${{ hashFiles('package.json', 'backend/requirements.txt') }}
+          key: nexus-deps-\${{ runner.os }}-\${{ hashFiles('package.json', 'backend/requirements.txt') }}
           restore-keys: |
-            nexus-deps-${{ runner.os }}-
+            nexus-deps-\${{ runner.os }}-
 
       - name: Install frontend dependencies
         run: npm install
@@ -69,44 +69,28 @@ jobs:
 
       - name: Install Cloudflare Tunnel client
         run: |
-          curl --fail --location --retry 5 --retry-all-errors \
-            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
-            --output /usr/local/bin/cloudflared
+          curl --fail --location --retry 5 --retry-all-errors https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 --output /usr/local/bin/cloudflared
           chmod +x /usr/local/bin/cloudflared
           cloudflared --version
 
-      - name: Start NEXUS API
+      - name: Start NEXUS workspace server
         run: |
           mkdir -p logs
-          nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8000 \
-            > logs/backend.log 2>&1 &
+          nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8000 > logs/backend.log 2>&1 &
           echo $! > backend.pid
           for attempt in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null; then
-              echo "NEXUS API is healthy."
+              echo "NEXUS API and dashboard are healthy."
               break
             fi
             sleep 2
           done
           curl --fail http://127.0.0.1:8000/api/health
-
-      - name: Start NEXUS dashboard
-        run: |
-          nohup npm run preview -- --host 0.0.0.0 --port 4173 \
-            > logs/frontend.log 2>&1 &
-          echo $! > frontend.pid
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:4173 >/dev/null; then
-              echo "NEXUS dashboard is healthy."
-              break
-            fi
-            sleep 2
-          done
-          curl --fail http://127.0.0.1:4173 >/dev/null
+          curl --fail --silent http://127.0.0.1:8000/ >/dev/null
 
       - name: Verify Cloudflare configuration
         env:
-          TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          TUNNEL_TOKEN: \${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
         run: |
           if [ -z "$TUNNEL_TOKEN" ]; then
             echo "::error::Missing CLOUDFLARE_TUNNEL_TOKEN repository secret."
@@ -116,10 +100,9 @@ jobs:
 
       - name: Start named Cloudflare Tunnel
         env:
-          TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          TUNNEL_TOKEN: \${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
         run: |
-          nohup cloudflared tunnel run --token "$TUNNEL_TOKEN" \
-            > logs/cloudflared.log 2>&1 &
+          nohup cloudflared tunnel run --token "$TUNNEL_TOKEN" > logs/cloudflared.log 2>&1 &
           echo $! > tunnel.pid
           sleep 8
           if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
@@ -132,11 +115,11 @@ jobs:
       - name: Keep workspace alive and monitor services
         run: |
           echo "NEXUS workspace is running. Session limit: 280 minutes."
-          echo "The configured Cloudflare Tunnel hostname routes to the service configured in Cloudflare."
+          echo "Configure the Cloudflare public hostname service as http://localhost:8000."
           for minute in $(seq 1 270); do
             sleep 60
             if ! curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null; then
-              echo "::error::NEXUS API health check failed."
+              echo "::error::NEXUS workspace health check failed."
               tail -n 100 logs/backend.log || true
               exit 1
             fi
@@ -157,7 +140,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nexus-workspace-logs-${{ github.run_id }}
+          name: nexus-workspace-logs-\${{ github.run_id }}
           path: logs/
           if-no-files-found: warn
           retention-days: 7
