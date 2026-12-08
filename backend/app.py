@@ -6,6 +6,9 @@ import hmac
 import json
 import os
 import platform
+import shlex
+import subprocess
+import re
 import secrets
 import shutil
 import time
@@ -198,6 +201,100 @@ def staff_me(request: Request):
 def staff_logout(response: Response):
     response.delete_cookie(STAFF_COOKIE, path="/", httponly=True, samesite="strict")
     return {"authenticated": False}
+
+
+WORKSPACES = Path(os.getenv("NEXUS_WORKSPACES", "/tmp/nexus-workspaces")).resolve()
+WORKSPACES.mkdir(parents=True, exist_ok=True)
+MAX_FILE_BYTES = 1_000_000
+ALLOWED_TERMINAL = {"pwd", "ls", "tree", "cat", "head", "tail", "mkdir", "touch", "cp", "mv", "rm", "npm", "npx", "pnpm", "yarn", "bun", "python", "python3", "pip", "pip3", "poetry", "composer", "git", "node", "pytest"}
+
+class FileWrite(BaseModel):
+    project: str = Field(min_length=1, max_length=80)
+    path: str = Field(min_length=1, max_length=240)
+    content: str = Field(max_length=1_000_000)
+
+class TerminalCommand(BaseModel):
+    project: str = Field(min_length=1, max_length=80)
+    command: str = Field(min_length=1, max_length=1000)
+
+def _workspace_access(request: Request):
+    if _staff_session_valid(request):
+        return
+    session_id = request.cookies.get(GITHUB_COOKIE, "")
+    session = _GITHUB_TOKENS.get(session_id)
+    if not session or session.get("expires", 0) < time.time():
+        raise HTTPException(status_code=401, detail="Connect GitHub or sign in as staff to use workspace files and terminal.")
+
+def _project_dir(name: str) -> Path:
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", name).strip(".-")[:60]
+    if not slug:
+        raise HTTPException(status_code=400, detail="Invalid project name.")
+    path = (WORKSPACES / slug).resolve()
+    if WORKSPACES not in path.parents:
+        raise HTTPException(status_code=400, detail="Invalid project path.")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+def _safe_file(root: Path, relative: str) -> Path:
+    path = (root / relative).resolve()
+    if path != root and root not in path.parents:
+        raise HTTPException(status_code=400, detail="Path must stay inside this project.")
+    return path
+
+@app.get("/api/workspace/files")
+def workspace_files(request: Request, project: str = "default"):
+    _workspace_access(request)
+    root = _project_dir(project)
+    files = []
+    for path in root.rglob("*"):
+        if path.is_file() and not any(part in {".git", "node_modules", ".venv"} for part in path.parts):
+            files.append({"path": path.relative_to(root).as_posix(), "size": path.stat().st_size})
+    return {"files": sorted(files, key=lambda item: item["path"])}
+
+@app.get("/api/workspace/file")
+def workspace_read_file(request: Request, project: str = "default", path: str = "index.html"):
+    _workspace_access(request)
+    target = _safe_file(_project_dir(project), path)
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="File not found.")
+    if target.stat().st_size > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="File is too large for the browser editor.")
+    try:
+        return {"path": path, "content": target.read_text(encoding="utf-8")}
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=415, detail="This file is binary and cannot be edited as text.") from exc
+
+@app.put("/api/workspace/file")
+def workspace_write_file(body: FileWrite, request: Request):
+    _workspace_access(request)
+    target = _safe_file(_project_dir(body.project), body.path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(body.content, encoding="utf-8")
+    return {"saved": True, "path": body.path, "bytes": target.stat().st_size}
+
+@app.post("/api/workspace/terminal")
+def workspace_terminal(body: TerminalCommand, request: Request):
+    _workspace_access(request)
+    try:
+        args = shlex.split(body.command)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid command quoting.") from exc
+    if not args or args[0] not in ALLOWED_TERMINAL:
+        raise HTTPException(status_code=400, detail="Command not allowed. Available commands: " + ", ".join(sorted(ALLOWED_TERMINAL)))
+    if any(token in body.command for token in (";", "&&", "||", "|", ">", "<", "`", "$(", "\\n")):
+        raise HTTPException(status_code=400, detail="Shell operators are disabled. Run one command at a time.")
+    root = _project_dir(body.project)
+    try:
+        result = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=90,
+                                env={**os.environ, "CI": "1", "npm_config_yes": "true"})
+        output = (result.stdout + result.stderr).strip()
+        if len(output) > 20000:
+            output = output[-20000:]
+        return {"exit_code": result.returncode, "output": output or "(no output)"}
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=408, detail="Command exceeded the 90-second limit.")
+    except FileNotFoundError:
+        raise HTTPException(status_code=400, detail=f"Command not installed: {args[0]}")
 
 @app.get("/api/ready")
 def ready():
