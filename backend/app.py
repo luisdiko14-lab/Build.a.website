@@ -286,7 +286,7 @@ def workspace_terminal(body: TerminalCommand, request: Request):
     root = _project_dir(body.project)
     try:
         result = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=90,
-                                env={**os.environ, "CI": "1", "npm_config_yes": "true"})
+                                env={"PATH": os.environ.get("PATH", ""), "HOME": str(root), "LANG": "C.UTF-8", "CI": "1", "npm_config_yes": "true"})
         output = (result.stdout + result.stderr).strip()
         if len(output) > 20000:
             output = output[-20000:]
