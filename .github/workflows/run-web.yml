@@ -24,6 +24,7 @@ jobs:
     env:
       NEXUS_WORKSPACE_NAME: ${{ inputs.workspace_name }}
       NEXUS_SESSION_MINUTES: "280"
+      STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
 
     steps:
       - name: Download NEXUS source archive
