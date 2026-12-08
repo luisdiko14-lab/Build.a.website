@@ -1,0 +1,163 @@
+name: NEXUS Cloud Workspace
+
+on:
+  workflow_dispatch:
+    inputs:
+      workspace_name:
+        description: "Workspace display name"
+        required: true
+        default: "NEXUS Workspace"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-shared-cloud-workspace
+  cancel-in-progress: false
+
+jobs:
+  workspace:
+    name: Start NEXUS Workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 280
+    env:
+      NEXUS_WORKSPACE_NAME: ${{ inputs.workspace_name }}
+      NEXUS_SESSION_MINUTES: "280"
+
+    steps:
+      - name: Checkout NEXUS
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore dependency caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/pip
+            ~/.cache/pypoetry
+            ~/.cache/pnpm
+            ~/.cache/yarn
+            ~/.bun/install/cache
+            ~/.cache/composer
+          key: nexus-deps-${{ runner.os }}-${{ hashFiles('package.json', 'backend/requirements.txt') }}
+          restore-keys: |
+            nexus-deps-${{ runner.os }}-
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build dashboard
+        run: npm run build
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Install Cloudflare Tunnel client
+        run: |
+          curl --fail --location --retry 5 --retry-all-errors \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            --output /usr/local/bin/cloudflared
+          chmod +x /usr/local/bin/cloudflared
+          cloudflared --version
+
+      - name: Start NEXUS API
+        run: |
+          mkdir -p logs
+          nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8000 \
+            > logs/backend.log 2>&1 &
+          echo $! > backend.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null; then
+              echo "NEXUS API is healthy."
+              break
+            fi
+            sleep 2
+          done
+          curl --fail http://127.0.0.1:8000/api/health
+
+      - name: Start NEXUS dashboard
+        run: |
+          nohup npm run preview -- --host 0.0.0.0 --port 4173 \
+            > logs/frontend.log 2>&1 &
+          echo $! > frontend.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173 >/dev/null; then
+              echo "NEXUS dashboard is healthy."
+              break
+            fi
+            sleep 2
+          done
+          curl --fail http://127.0.0.1:4173 >/dev/null
+
+      - name: Verify Cloudflare configuration
+        env:
+          TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+        run: |
+          if [ -z "$TUNNEL_TOKEN" ]; then
+            echo "::error::Missing CLOUDFLARE_TUNNEL_TOKEN repository secret."
+            echo "Add a named Cloudflare Tunnel token in repository Actions secrets."
+            exit 1
+          fi
+
+      - name: Start named Cloudflare Tunnel
+        env:
+          TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+        run: |
+          nohup cloudflared tunnel run --token "$TUNNEL_TOKEN" \
+            > logs/cloudflared.log 2>&1 &
+          echo $! > tunnel.pid
+          sleep 8
+          if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
+            cat logs/cloudflared.log
+            echo "::error::Cloudflare Tunnel did not stay running."
+            exit 1
+          fi
+          echo "Named Tunnel process started."
+
+      - name: Keep workspace alive and monitor services
+        run: |
+          echo "NEXUS workspace is running. Session limit: 280 minutes."
+          echo "The configured Cloudflare Tunnel hostname routes to the service configured in Cloudflare."
+          for minute in $(seq 1 270); do
+            sleep 60
+            if ! curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null; then
+              echo "::error::NEXUS API health check failed."
+              tail -n 100 logs/backend.log || true
+              exit 1
+            fi
+            if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
+              echo "::error::Cloudflare Tunnel process stopped."
+              tail -n 100 logs/cloudflared.log || true
+              exit 1
+            fi
+            if [ "$((minute % 5))" -eq 0 ]; then
+              echo "Workspace heartbeat: minute $minute / 270"
+            fi
+            if [ "$minute" -eq 255 ]; then
+              echo "::warning::Workspace will shut down in approximately 15 minutes."
+            fi
+          done
+
+      - name: Upload workspace logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-workspace-logs-${{ github.run_id }}
+          path: logs/
+          if-no-files-found: warn
+          retention-days: 7
