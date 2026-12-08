@@ -73,3 +73,16 @@ Open NEXUS → Settings → GitHub OAuth setup. Copy the displayed callback URL 
 ### Staff tab
 
 Open NEXUS → Staff and enter the password stored in \`STAFF_PASSWORD\`. Successful login creates an eight-hour HttpOnly, SameSite=Strict signed session cookie. The staff password is never embedded in the frontend bundle. Rate limiting is currently per-process and should be replaced with shared persistent rate limiting before scaling to multiple workers.
+
+## Run Web workflow
+
+The dedicated **Run Web** workflow is at `.github/workflows/run-web.yml`.
+
+After the Phase 2 pull request is merged into the default branch:
+
+1. Open the repository's **Actions** tab.
+2. Select **Run Web** in the workflow list.
+3. Select **Run workflow**, enter a workspace name and dispatch.
+4. Open the reserved Cloudflare hostname configured for the named Tunnel.
+
+Required repository Actions secrets: `TUNNEL_ID`, `TUNNEL_SECRET`, and `STAFF_PASSWORD`. `GITHUB_CLIENT_ID` is optional until GitHub OAuth is activated. The workflow builds the Vite frontend, starts FastAPI, connects the same reserved named Tunnel, monitors the web server, and uploads logs after the session. The URL remains the same across runs, but the web app is online only while the Actions runner is active.
