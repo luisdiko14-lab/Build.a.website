@@ -75,7 +75,7 @@ function SettingsPanel() {
   </section>;
 }
 function WebEditor({ project, onBack, onSave }) {
-  const [source, setSource] = useState(project?.source || '<!doctype html>\\n<html>\\n<head><meta charset="utf-8"><title>My website</title></head>\\n<body><h1>Hello, NEXUS!</h1></body>\\n</html>');
+  const [source, setSource] = useState(project?.source || '<!doctype html>\n<html>\n<head><meta charset="utf-8"><title>My website</title></head>\n<body><h1>Hello, NEXUS!</h1></body>\n</html>');
   const [preview, setPreview] = useState('');
   const [logs, setLogs] = useState([{type:'info',text:'Debug console ready. Press Run to preview.'}]);
   const [tab, setTab] = useState('code');
@@ -167,7 +167,7 @@ function App() {
   const createProject = () => {
     const name = window.prompt('What is your new website called?');
     if (!name?.trim()) return;
-    const project = { id: Date.now(), name: name.trim(), kind: 'HTML · CSS · JS', status: 'Draft', updated: 'Just now', color: 'violet', icon: '✦', source: '<!doctype html>\\n<html>\\n<head><title>'+name.trim()+'</title></head>\\n<body><h1>Hello, NEXUS!</h1></body>\\n</html>' };
+    const project = { id: Date.now(), name: name.trim(), kind: 'HTML · CSS · JS', status: 'Draft', updated: 'Just now', color: 'violet', icon: '✦', source: '<!doctype html>\n<html>\n<head><title>'+name.trim()+'</title></head>\n<body><h1>Hello, NEXUS!</h1></body>\n</html>' };
     setProjects(items => { const next = [project, ...items]; localStorage.setItem('nexus-projects', JSON.stringify(next)); return next; });
     openProject(project);
   };
