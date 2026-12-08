@@ -210,10 +210,10 @@ ALLOWED_TERMINAL = {"pwd", "ls", "tree", "cat", "head", "tail"}
 TERMINAL_LOCK_SECONDS = 60
 _TERMINAL_LOCKOUTS = {}
 _DANGEROUS_TERMINAL_PATTERNS = [
-    re.compile(r"(^|[;&|\\s])rm\\s+.*(?:--no-preserve-root|(?:^|\\s)/(?:\\s|$))", re.I),
-    re.compile(r"(^|[;&|\\s])rm\\s+-(?:[a-z]*r[a-z]*f|[a-z]*f[a-z]*r)\\b", re.I),
-    re.compile(r"(^|[;&|\\s])(sudo|su|doas)\\b", re.I),
-    re.compile(r"(^|[;&|\\s])(mkfs(?:\\.[a-z0-9]+)?|fdisk|parted|dd|shred|wipefs|shutdown|reboot|poweroff|halt)\\b", re.I),
+    re.compile(r"(^|[;&|\s])rm\s+.*(?:--no-preserve-root|(?:^|\s)/(?:\s|$))", re.I),
+    re.compile(r"(^|[;&|\s])rm\s+-(?:[a-z]*r[a-z]*f|[a-z]*f[a-z]*r)\b", re.I),
+    re.compile(r"(^|[;&|\s])(sudo|su|doas)\b", re.I),
+    re.compile(r"(^|[;&|\s])(mkfs(?:\.[a-z0-9]+)?|fdisk|parted|dd|shred|wipefs|shutdown|reboot|poweroff|halt)\b", re.I),
 ]
 
 def _terminal_actor_key(request: Request) -> str:
@@ -232,7 +232,7 @@ def _terminal_lock_remaining(actor: str) -> int:
 def _is_dangerous_terminal_command(command: str) -> bool:
     normalized = command.lower().replace(chr(92), "/")
     normalized = re.sub(r"[\"\x27]+", "", normalized)
-    normalized = re.sub(r"\\s+", " ", normalized).strip()
+    normalized = re.sub(r"\s+", " ", normalized).strip()
     return any(pattern.search(normalized) for pattern in _DANGEROUS_TERMINAL_PATTERNS)
 
 class FileWrite(BaseModel):
