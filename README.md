@@ -97,3 +97,12 @@ Open a project to use the multi-file workspace editor. The Explorer switches bet
 The workspace file and terminal APIs require a connected GitHub OAuth session or staff session. Terminal commands run without a shell, are limited to an allowlist, and have a 90-second timeout. The terminal is currently read-only and accepts only pwd, ls, tree, cat, head, and tail. Destructive commands and arbitrary code/package execution are disabled because the terminal is not yet isolated in a per-user sandbox. A workspace is stored under the runner's temporary workspace directory; it is not durable across a fresh ephemeral Actions runner unless separately exported or committed.
 
 **Still not complete:** visual drag-and-drop builder, GitHub-backed project/branch creation and manual push/diff/history, collaboration/team invitations, real deployments, custom-domain verification/DNS, rollback, and full multi-user isolation. Do not treat the current terminal runner as a hardened public multi-tenant sandbox.
+
+
+## Push projects to GitHub
+
+Open a project in the workspace editor and choose **Push**. Enter the GitHub owner, repository, branch, and editable commit message, then choose **Commit & push**. The connected GitHub OAuth account is used on the server; its access token is never sent to browser JavaScript or saved in local storage. GitHub must report that the account has push permission for the target repository. The OAuth authorization requests the `repo` scope so private repositories can be written when the account has access.
+
+The push creates the target branch from the repository's default branch when it does not exist, then creates one Git commit containing the project's current editor files. Existing files not present in the project are left untouched. To push to the NEXUS platform repository, the connected account must have write access to that repository; entering its owner/repository name does not bypass GitHub permissions. Empty repositories without a default branch are not bootstrapped automatically yet.
+
+The editor preview builds a complete HTML document from the project's `index.html`, `style.css`, and `script.js`, so fragments and full HTML documents can both be previewed.
