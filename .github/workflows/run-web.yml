@@ -113,10 +113,49 @@ jobs:
           curl --fail --silent http://127.0.0.1:8080/ >/dev/null
           echo "NEXUS origin is healthy at http://127.0.0.1:8080"
 
-      - name: Create account-free Cloudflare Quick Tunnel
+      - name: Start reserved Cloudflare Tunnel (preferred)
+        id: reserved_tunnel
+        continue-on-error: true
+        env:
+          TUNNEL_ID: ${{ secrets.TUNNEL_ID }}
+          TUNNEL_SECRET: ${{ secrets.TUNNEL_SECRET }}
         run: |
           set -euo pipefail
-          echo "Creating an anonymous Cloudflare Quick Tunnel (no account, token, or custom domain)."
+          if [ -z "${TUNNEL_ID:-}" ] || [ -z "${TUNNEL_SECRET:-}" ]; then
+            echo "Reserved tunnel secrets are not configured; using Quick Tunnel fallback."
+            exit 1
+          fi
+          echo "Starting reserved Cloudflare Tunnel: $TUNNEL_ID"
+          nohup cloudflared tunnel run --token "$TUNNEL_SECRET" > logs/reserved-tunnel.log 2>&1 &
+          pid=$!
+          echo "$pid" > tunnel.pid
+          echo "$pid" > reserved-tunnel.pid
+          for attempt in $(seq 1 45); do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "Reserved tunnel process exited."
+              cat logs/reserved-tunnel.log || true
+              exit 1
+            fi
+            # Cloudflare's dashboard route is expected to publish this hostname.
+            if curl --fail --silent --show-error --max-time 8 https://www.nexuswebbuilder.jo3.org/api/health >/dev/null 2>&1; then
+              echo "https://www.nexuswebbuilder.jo3.org" > public-url.txt
+              echo "reserved" > tunnel-mode.txt
+              echo "::notice title=NEXUS reserved tunnel URL::https://www.nexuswebbuilder.jo3.org"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Reserved tunnel did not pass the public health check."
+          cat logs/reserved-tunnel.log || true
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          exit 1
+
+      - name: Create account-free Cloudflare Quick Tunnel fallback
+        if: steps.reserved_tunnel.outcome != 'success'
+        run: |
+          set -euo pipefail
+          echo "Reserved tunnel unavailable; creating an anonymous Cloudflare Quick Tunnel."
           for attempt in 1 2 3; do
             log="logs/quick-tunnel-$attempt.log"
             rm -f "$log"
@@ -125,35 +164,33 @@ jobs:
             echo "$pid" > tunnel.pid
             url=""
             for wait in $(seq 1 45); do
-              url="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$log" | head -n 1 || true)"
-              if [ -n "$url" ]; then
-                if curl --fail --silent --show-error --max-time 10 "$url/api/health" >/dev/null 2>&1; then
-                  echo "$url" > quick-tunnel-url.txt
-                  echo "$pid" > quick-tunnel.pid
-                  echo "::notice title=NEXUS public URL::$url"
-                  echo "Account-free tunnel is live: $url"
-                  exit 0
-                fi
+              url="$(grep -Eo 'https://[a-zA-Z0-9-]+\\.trycloudflare\\.com' "$log" | head -n 1 || true)"
+              if [ -n "$url" ] && curl --fail --silent --show-error --max-time 10 "$url/api/health" >/dev/null 2>&1; then
+                echo "$url" > quick-tunnel-url.txt
+                echo "$url" > public-url.txt
+                echo "quick" > tunnel-mode.txt
+                echo "$pid" > quick-tunnel.pid
+                echo "Public URL: $url"
+                echo "::notice title=NEXUS public URL::$url"
+                exit 0
               fi
-              if ! kill -0 "$pid" 2>/dev/null; then
-                break
-              fi
+              if ! kill -0 "$pid" 2>/dev/null; then break; fi
               sleep 2
             done
-            echo "Quick Tunnel attempt $attempt failed; stopping it and retrying."
+            echo "Quick Tunnel attempt $attempt failed; retrying."
             cat "$log" || true
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
             sleep 5
           done
-          echo "::error::Could not establish an account-free Quick Tunnel after 3 attempts."
+          echo "::error::Neither the reserved tunnel nor Quick Tunnel could be established."
           exit 1
 
       - name: Keep NEXUS and Quick Tunnel online
         run: |
           set -euo pipefail
           echo "NEXUS session: $NEXUS_WORKSPACE_NAME"
-          echo "PUBLIC URL: $(cat quick-tunnel-url.txt)"
+          echo "PUBLIC URL: $(cat public-url.txt)"
           for minute in $(seq 1 265); do
             sleep 60
             if ! curl --fail --silent http://127.0.0.1:8080/api/health >/dev/null; then
@@ -161,9 +198,14 @@ jobs:
               tail -n 100 logs/backend.log || true
               exit 1
             fi
-            if ! kill -0 "$(cat quick-tunnel.pid)" 2>/dev/null; then
-              echo "::error::Account-free Cloudflare Quick Tunnel process stopped."
-              tail -n 100 logs/quick-tunnel-*.log || true
+            if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
+              echo "::error::Cloudflare tunnel process stopped."
+              tail -n 100 logs/*.log || true
+              exit 1
+            fi
+            if [ "$(cat tunnel-mode.txt)" = "reserved" ] && ! curl --fail --silent --max-time 10 https://www.nexuswebbuilder.jo3.org/api/health >/dev/null; then
+              echo "::error::Reserved tunnel public health check failed."
+              tail -n 100 logs/reserved-tunnel.log || true
               exit 1
             fi
             if [ "$((minute % 5))" -eq 0 ]; then
@@ -182,5 +224,7 @@ jobs:
           path: |
             logs/
             quick-tunnel-url.txt
+            public-url.txt
+            tunnel-mode.txt
           if-no-files-found: warn
           retention-days: 7
