@@ -26,8 +26,13 @@ jobs:
       NEXUS_SESSION_MINUTES: "280"
 
     steps:
-      - name: Checkout NEXUS
+      - name: Checkout NEXUS main branch
         uses: actions/checkout@v4
+        with:
+          # Fetch the advertised branch ref instead of asking GitHub for the
+          # workflow-dispatch event SHA directly (which failed on this run).
+          ref: refs/heads/main
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
