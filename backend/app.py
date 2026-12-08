@@ -146,6 +146,34 @@ def github_oauth_callback(request: Request, code: str = "", state: str = ""):
         httponly=True, secure=secure, samesite="lax", path="/")
     return response
 
+
+class GitHubTokenLogin(BaseModel):
+    token: str = Field(min_length=20, max_length=512)
+
+@app.post("/api/auth/github/token")
+def github_token_login(body: GitHubTokenLogin, request: Request, response: Response):
+    token = body.token.strip()
+    req = urllib.request.Request("https://api.github.com/user",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "NEXUS-Workspace"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as upstream:
+            user = json.loads(upstream.read().decode())
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise HTTPException(status_code=401, detail="GitHub rejected this token. Check that it is valid and has repository Contents read/write permission.") from exc
+        raise HTTPException(status_code=502, detail="GitHub token validation failed.") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Could not validate the GitHub token.") from exc
+    session_id = secrets.token_urlsafe(32)
+    _GITHUB_TOKENS[session_id] = {"token": token, "expires": time.time() + GITHUB_SESSION_SECONDS,
+                                  "login": user.get("login"), "auth_method": "personal_access_token"}
+    secure = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip() == "https"
+    response.set_cookie(GITHUB_COOKIE, session_id, max_age=GITHUB_SESSION_SECONDS,
+        httponly=True, secure=secure, samesite="lax", path="/")
+    return {"connected": True, "login": user.get("login"), "name": user.get("name"),
+            "auth_method": "personal_access_token"}
+
 @app.get("/api/auth/github/me")
 def github_oauth_me(request: Request):
     session_id = request.cookies.get(GITHUB_COOKIE, "")
@@ -161,7 +189,7 @@ def github_oauth_me(request: Request):
             user = json.loads(response.read().decode())
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=502, detail="Could not verify the GitHub session.") from exc
-    return {"connected": True, "login": user.get("login"), "name": user.get("name")}
+    return {"connected": True, "login": user.get("login"), "name": user.get("name"), "auth_method": session.get("auth_method", "oauth") }
 
 @app.post("/api/auth/github/disconnect")
 def github_oauth_disconnect(request: Request, response: Response):
