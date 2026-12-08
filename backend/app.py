@@ -9,10 +9,13 @@ import platform
 import secrets
 import shutil
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -20,9 +23,14 @@ APP_STARTED = time.monotonic()
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 STAFF_COOKIE = "nexus_staff_session"
+GITHUB_COOKIE = "nexus_github_session"
 STAFF_SESSION_SECONDS = 8 * 60 * 60
+GITHUB_SESSION_SECONDS = 12 * 60 * 60
 _LOGIN_ATTEMPTS = {}
-app = FastAPI(title="NEXUS Workspace API", version="0.2.0")
+_GITHUB_OAUTH = {"client_id": "", "client_secret": ""}
+_GITHUB_STATES = {}
+_GITHUB_TOKENS = {}
+app = FastAPI(title="NEXUS Workspace API", version="0.3.0")
 
 origins = [value.strip() for value in os.getenv("NEXUS_ALLOWED_ORIGINS", "").split(",") if value.strip()]
 if origins:
@@ -32,12 +40,15 @@ if origins:
 class StaffLogin(BaseModel):
     password: str = Field(min_length=1, max_length=512)
 
+class GitHubOAuthCredentials(BaseModel):
+    client_id: str = Field(min_length=1, max_length=256)
+    client_secret: str = Field(min_length=1, max_length=512)
+
 def _staff_secret():
     return os.getenv("STAFF_PASSWORD", "")
 
 def _session_signature(payload: str) -> str:
-    secret = _staff_secret()
-    return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(_staff_secret().encode(), payload.encode(), hashlib.sha256).hexdigest()
 
 def _staff_session_valid(request: Request) -> bool:
     secret = _staff_secret()
@@ -53,10 +64,15 @@ def _staff_session_valid(request: Request) -> bool:
     except (ValueError, TypeError, json.JSONDecodeError):
         return False
 
+def _github_redirect_uri(request: Request) -> str:
+    scheme = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    host = request.headers.get("x-forwarded-host", request.headers.get("host", request.url.netloc)).split(",")[0].strip()
+    return f"{scheme}://{host}/api/auth/github/callback"
+
 @app.get("/api/health")
 def health():
     disk = shutil.disk_usage(ROOT)
-    return {"status": "ok", "service": "nexus-workspace", "version": "0.2.0",
+    return {"status": "ok", "service": "nexus-workspace", "version": "0.3.0",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "uptime_seconds": round(time.monotonic() - APP_STARTED, 2),
             "python": platform.python_version(), "platform": platform.platform(),
@@ -73,19 +89,82 @@ def config():
     return {"product": "NEXUS", "preview_base_path": "/web/",
             "features": {"workspace_monitor": True, "staff_auth": True,
                          "package_installation": False, "terminal": False,
-                         "github_oauth": False, "visual_builder": False}}
+                         "github_oauth": True, "visual_builder": False}}
 
 @app.get("/api/auth/github/config")
 def github_oauth_config(request: Request):
-    scheme = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
-    host = request.headers.get("x-forwarded-host", request.headers.get("host", request.url.netloc)).split(",")[0].strip()
-    return {"client_id_configured": bool(os.getenv("GITHUB_CLIENT_ID")),
-            "redirect_uri": f"{scheme}://{host}/api/auth/github/callback",
-            "oauth_enabled": False}
+    return {"client_id_configured": bool(_GITHUB_OAUTH["client_id"]),
+            "client_secret_configured": bool(_GITHUB_OAUTH["client_secret"]),
+            "redirect_uri": _github_redirect_uri(request),
+            "oauth_enabled": bool(_GITHUB_OAUTH["client_id"] and _GITHUB_OAUTH["client_secret"])}
+
+@app.post("/api/auth/github/config")
+def save_github_oauth(body: GitHubOAuthCredentials):
+    _GITHUB_OAUTH["client_id"] = body.client_id.strip()
+    _GITHUB_OAUTH["client_secret"] = body.client_secret.strip()
+    _GITHUB_STATES.clear()
+    return {"saved": True, "client_id_configured": True, "client_secret_configured": True}
+
+@app.get("/api/auth/github/start")
+def github_oauth_start(request: Request):
+    if not _GITHUB_OAUTH["client_id"] or not _GITHUB_OAUTH["client_secret"]:
+        raise HTTPException(status_code=400, detail="Enter and save your GitHub OAuth Client ID and Client Secret first.")
+    state = secrets.token_urlsafe(32)
+    _GITHUB_STATES[state] = time.time() + 600
+    params = urllib.parse.urlencode({"client_id": _GITHUB_OAUTH["client_id"],
+        "redirect_uri": _github_redirect_uri(request), "scope": "read:user user:email repo", "state": state})
+    return RedirectResponse("https://github.com/login/oauth/authorize?" + params, status_code=302)
 
 @app.get("/api/auth/github/callback")
-def github_oauth_not_configured():
-    raise HTTPException(status_code=501, detail="GitHub OAuth callback will be enabled in the OAuth implementation phase.")
+def github_oauth_callback(request: Request, code: str = "", state: str = ""):
+    expiry = _GITHUB_STATES.pop(state, 0)
+    if not state or expiry < time.time():
+        raise HTTPException(status_code=400, detail="GitHub authorization state is missing or expired. Try connecting again.")
+    if not code:
+        raise HTTPException(status_code=400, detail="GitHub did not return an authorization code.")
+    payload = urllib.parse.urlencode({"client_id": _GITHUB_OAUTH["client_id"],
+        "client_secret": _GITHUB_OAUTH["client_secret"], "code": code,
+        "redirect_uri": _github_redirect_uri(request), "state": state}).encode()
+    req = urllib.request.Request("https://github.com/login/oauth/access_token", data=payload,
+        headers={"Accept": "application/json", "User-Agent": "NEXUS-Workspace"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            token_data = json.loads(response.read().decode())
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="GitHub token exchange failed.") from exc
+    token = token_data.get("access_token")
+    if not token:
+        raise HTTPException(status_code=400, detail=token_data.get("error_description", "GitHub did not issue an access token."))
+    session_id = secrets.token_urlsafe(32)
+    _GITHUB_TOKENS[session_id] = {"token": token, "expires": time.time() + GITHUB_SESSION_SECONDS}
+    secure = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip() == "https"
+    response = RedirectResponse("/?github=connected", status_code=303)
+    response.set_cookie(GITHUB_COOKIE, session_id, max_age=GITHUB_SESSION_SECONDS,
+        httponly=True, secure=secure, samesite="lax", path="/")
+    return response
+
+@app.get("/api/auth/github/me")
+def github_oauth_me(request: Request):
+    session_id = request.cookies.get(GITHUB_COOKIE, "")
+    session = _GITHUB_TOKENS.get(session_id)
+    if not session or session["expires"] < time.time():
+        _GITHUB_TOKENS.pop(session_id, None)
+        return {"connected": False}
+    req = urllib.request.Request("https://api.github.com/user",
+        headers={"Authorization": f"Bearer {session['token']}", "Accept": "application/vnd.github+json",
+                 "User-Agent": "NEXUS-Workspace"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as response:
+            user = json.loads(response.read().decode())
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Could not verify the GitHub session.") from exc
+    return {"connected": True, "login": user.get("login"), "name": user.get("name")}
+
+@app.post("/api/auth/github/disconnect")
+def github_oauth_disconnect(request: Request, response: Response):
+    _GITHUB_TOKENS.pop(request.cookies.get(GITHUB_COOKIE, ""), None)
+    response.delete_cookie(GITHUB_COOKIE, path="/", httponly=True, samesite="lax")
+    return {"connected": False}
 
 @app.post("/api/staff/login")
 def staff_login(body: StaffLogin, request: Request, response: Response):
@@ -108,7 +187,7 @@ def staff_login(body: StaffLogin, request: Request, response: Response):
     signature = _session_signature(payload)
     secure = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip() == "https"
     response.set_cookie(STAFF_COOKIE, f"{payload}.{signature}", max_age=STAFF_SESSION_SECONDS,
-                        httponly=True, secure=secure, samesite="strict", path="/")
+        httponly=True, secure=secure, samesite="strict", path="/")
     return {"authenticated": True, "expires_in": STAFF_SESSION_SECONDS}
 
 @app.get("/api/staff/me")
