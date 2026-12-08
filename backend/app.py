@@ -326,7 +326,9 @@ def staff_logout(response: Response):
 WORKSPACES = Path(os.getenv("NEXUS_WORKSPACES", "/tmp/nexus-workspaces")).resolve()
 WORKSPACES.mkdir(parents=True, exist_ok=True)
 MAX_FILE_BYTES = 1_000_000
-ALLOWED_TERMINAL = {"pwd", "ls", "tree", "cat", "head", "tail"}
+# Commands run without a shell. Python packages are installed into each project's
+# own virtual environment so one project cannot overwrite another project's packages.
+ALLOWED_TERMINAL = {"pwd", "ls", "tree", "cat", "head", "tail", "python", "python3", "pip", "pip3"}
 TERMINAL_LOCK_SECONDS = 60
 _TERMINAL_LOCKOUTS = {}
 _DANGEROUS_TERMINAL_PATTERNS = [
@@ -434,13 +436,59 @@ def workspace_terminal(body: TerminalCommand, request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid command quoting.") from exc
     if not args or args[0] not in ALLOWED_TERMINAL:
-        raise HTTPException(status_code=403, detail="This terminal is currently read-only. Code execution, package installation, and unapproved commands are disabled until commands run inside an isolated per-user sandbox. Available commands: " + ", ".join(sorted(ALLOWED_TERMINAL)))
+        raise HTTPException(status_code=403, detail="Command not allowed. Available: ls, pwd, tree, cat, head, tail, python, python3, pip, pip3.")
     if any(token in body.command for token in (";", "&&", "||", "|", ">", "<", "`", "$(", "\\n")):
         raise HTTPException(status_code=400, detail="Shell operators are disabled. Run one command at a time.")
     root = _project_dir(body.project)
+    venv = root / ".venv"
+    python_bin = venv / "bin" / "python"
+    pip_bin = venv / "bin" / "pip"
     try:
-        result = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=90,
-                                env={"PATH": os.environ.get("PATH", ""), "HOME": str(root), "LANG": "C.UTF-8", "CI": "1", "npm_config_yes": "true"})
+        if args[0] in {"pip", "pip3"}:
+            if len(args) < 2 or args[1] not in {"install", "list", "show", "freeze", "check"}:
+                raise HTTPException(status_code=403, detail="pip only allows install, list, show, freeze, and check.")
+            if not venv.exists():
+                setup = subprocess.run([os.getenv("PYTHON", "python3"), "-m", "venv", str(venv)],
+                    cwd=root, capture_output=True, text=True, timeout=60)
+                if setup.returncode:
+                    raise HTTPException(status_code=500, detail="Could not create this project's Python environment: " + (setup.stderr[-2000:] or "venv setup failed"))
+            args = [str(pip_bin)] + args[1:]
+        elif args[0] in {"python", "python3"}:
+            if len(args) > 1 and args[1] == "-m" and len(args) > 2 and args[2] == "pip":
+                if len(args) < 4 or args[3] not in {"install", "list", "show", "freeze", "check"}:
+                    raise HTTPException(status_code=403, detail="python -m pip only allows install, list, show, freeze, and check.")
+                if not venv.exists():
+                    setup = subprocess.run([os.getenv("PYTHON", "python3"), "-m", "venv", str(venv)],
+                        cwd=root, capture_output=True, text=True, timeout=60)
+                    if setup.returncode:
+                        raise HTTPException(status_code=500, detail="Could not create this project's Python environment.")
+                args = [str(python_bin), "-m", "pip"] + args[3:]
+            else:
+                if len(args) > 1 and args[1].startswith("-") and args[1] not in {"--version", "-V"}:
+                    raise HTTPException(status_code=403, detail="Run a Python file (for example: python app.py). Inline code and interpreter flags are disabled.")
+                if not venv.exists():
+                    setup = subprocess.run([os.getenv("PYTHON", "python3"), "-m", "venv", str(venv)],
+                        cwd=root, capture_output=True, text=True, timeout=60)
+                    if setup.returncode:
+                        raise HTTPException(status_code=500, detail="Could not create this project's Python environment.")
+                if len(args) > 1 and not args[1].startswith("-"):
+                    script = _safe_file(root, args[1])
+                    if not script.is_file():
+                        raise HTTPException(status_code=404, detail="Python file not found in this project.")
+                    args = [str(python_bin), str(script)] + args[2:]
+                else:
+                    args = [str(python_bin)] + args[1:]
+        else:
+            pass
+        try:
+            result = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=180,
+                                    env={"PATH": str(venv / "bin") + os.pathsep + os.environ.get("PATH", ""),
+                                         "HOME": str(root), "VIRTUAL_ENV": str(venv),
+                                         "PYTHONPATH": str(root / ".nexus-packages"),
+                                         "LANG": "C.UTF-8", "CI": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+                                         "PIP_NO_INPUT": "1"})
+        except subprocess.TimeoutExpired:
+            raise HTTPException(status_code=408, detail="Command exceeded the 180-second limit.")
         output = (result.stdout + result.stderr).strip()
         if len(output) > 20000:
             output = output[-20000:]
