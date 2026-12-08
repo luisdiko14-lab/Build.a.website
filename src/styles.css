@@ -109,3 +109,18 @@
 .ide-terminal form button{border:0;border-radius:5px;background:#8069e8;color:white;padding:5px 10px;font-size:9px}
 .ide-terminal form button:disabled{opacity:.5}
 @media(max-width:760px){.ide-body{grid-template-columns:125px minmax(0,1fr)}.ide-editor-preview{grid-template-columns:1fr}.ide-code textarea{min-height:300px}.ide-preview iframe{min-height:280px}.ide-preview{min-height:300px}.ide-shell{min-height:700px}.ide-top{gap:6px;padding:0 7px}.ide-top button{padding:6px;font-size:9px}}
+
+
+/* GitHub commit & push panel */
+.ide-push-panel{padding:16px 20px;background:#111522;border-bottom:1px solid #ffffff18;display:grid;gap:12px}
+.ide-push-title{display:flex;justify-content:space-between;align-items:center;gap:12px;color:#f5f6ff}
+.ide-push-title span,.ide-push-actions small{color:#9ba3ba;font-size:12px}
+.ide-push-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ide-push-fields label{display:grid;gap:6px;color:#aeb6cc;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+.ide-push-fields input{width:100%;min-width:0;box-sizing:border-box;border:1px solid #ffffff20;border-radius:8px;background:#090d18;color:#f4f5ff;padding:10px 11px;font:inherit;font-size:13px;text-transform:none;letter-spacing:normal;outline:none}
+.ide-push-fields input:focus{border-color:#8d7aff;box-shadow:0 0 0 2px #8d7aff25}
+.ide-push-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ide-push-actions button{white-space:nowrap}
+.ide-push-message{margin:0;color:#c5c9da;font-size:12px}
+@media(max-width:850px){.ide-push-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.ide-push-fields{grid-template-columns:1fr}.ide-push-title,.ide-push-actions{align-items:stretch;flex-direction:column}}
