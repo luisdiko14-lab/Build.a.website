@@ -78,6 +78,31 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
+      - name: Start NEXUS backend
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          echo "Starting FastAPI backend on 127.0.0.1:8080..."
+          nohup python -m uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8080 > logs/backend.log 2>&1 &
+          echo "$!" > backend.pid
+
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8080/api/health >/dev/null; then
+              echo "NEXUS backend is healthy."
+              exit 0
+            fi
+            if ! kill -0 "$(cat backend.pid)" 2>/dev/null; then
+              echo "::error::NEXUS backend exited during startup."
+              cat logs/backend.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "::error::NEXUS backend did not become healthy within 60 seconds."
+          cat logs/backend.log || true
+          exit 1
+
       - name: Start free tunnl.gg SSH tunnel
         id: public_tunnel
         run: |
@@ -142,7 +167,7 @@ jobs:
               exit 1
             fi
             if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
-              echo "::error::Cloudflare tunnel process stopped."
+              echo "::error::tunnl.gg SSH tunnel process stopped."
               tail -n 100 logs/* || true
               exit 1
             fi
