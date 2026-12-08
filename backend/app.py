@@ -169,6 +169,98 @@ def github_oauth_disconnect(request: Request, response: Response):
     response.delete_cookie(GITHUB_COOKIE, path="/", httponly=True, samesite="lax")
     return {"connected": False}
 
+
+class GitHubPushRequest(BaseModel):
+    owner: str = Field(min_length=1, max_length=100)
+    repo: str = Field(min_length=1, max_length=100)
+    branch: str = Field(min_length=1, max_length=120)
+    commit_message: str = Field(min_length=1, max_length=200)
+    files: dict[str, str]
+
+def _github_api(token: str, method: str, path: str, payload=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request("https://api.github.com" + path, data=data, method=method,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "NEXUS-Workspace",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            raw = response.read().decode()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode()).get("message", "GitHub API request failed.")
+        except (ValueError, UnicodeDecodeError):
+            detail = "GitHub API request failed."
+        if exc.code == 401:
+            raise HTTPException(status_code=401, detail="GitHub authorization expired. Reconnect your account.") from exc
+        if exc.code == 403:
+            raise HTTPException(status_code=403, detail="GitHub denied this operation. Check that your account has write access and approve the repository permission.") from exc
+        if exc.code == 404:
+            raise HTTPException(status_code=404, detail="Repository or branch was not found, or your account cannot access it.") from exc
+        raise HTTPException(status_code=502, detail=f"GitHub API error ({exc.code}): {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Could not reach GitHub. Try again.") from exc
+
+@app.get("/api/github/repositories")
+def github_repositories(request: Request):
+    session = _GITHUB_TOKENS.get(request.cookies.get(GITHUB_COOKIE, ""))
+    if not session or session.get("expires", 0) < time.time():
+        raise HTTPException(status_code=401, detail="Connect GitHub before selecting a repository.")
+    repos = _github_api(session["token"], "GET", "/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member")
+    return {"repositories": [{"full_name": item["full_name"], "default_branch": item.get("default_branch", "main"),
+        "permissions": item.get("permissions", {})} for item in repos if item.get("permissions", {}).get("push")]}
+
+@app.post("/api/github/push")
+def github_push(body: GitHubPushRequest, request: Request):
+    session = _GITHUB_TOKENS.get(request.cookies.get(GITHUB_COOKIE, ""))
+    if not session or session.get("expires", 0) < time.time():
+        raise HTTPException(status_code=401, detail="Connect GitHub with an account that has repository write access.")
+    owner = body.owner.strip()
+    repo = body.repo.strip()
+    branch = body.branch.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", owner) or not re.fullmatch(r"[A-Za-z0-9_.-]+", repo):
+        raise HTTPException(status_code=400, detail="Enter a valid GitHub owner and repository name.")
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or branch.startswith("/") or branch.endswith("/") or ".." in branch or "//" in branch:
+        raise HTTPException(status_code=400, detail="Enter a valid branch name.")
+    if not body.files or len(body.files) > 250:
+        raise HTTPException(status_code=400, detail="A project must contain between 1 and 250 files.")
+    tree_entries = []
+    for name, content in body.files.items():
+        path = name.replace("\\", "/")
+        parts = path.split("/")
+        if not path or path.startswith("/") or any(part in {"", ".", "..", ".git"} for part in parts):
+            raise HTTPException(status_code=400, detail=f"Unsafe project file path: {name}")
+        if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail=f"File is too large or invalid: {name}")
+        tree_entries.append({"path": path, "mode": "100644", "type": "blob",
+                             "content": content})
+    token = session["token"]
+    repository = _github_api(token, "GET", f"/repos/{owner}/{repo}")
+    if not repository.get("permissions", {}).get("push"):
+        raise HTTPException(status_code=403, detail="This GitHub account does not have push permission for that repository.")
+    try:
+        ref = _github_api(token, "GET", f"/repos/{owner}/{repo}/git/ref/heads/{urllib.parse.quote(branch, safe='/')}")
+        parent_sha = ref["object"]["sha"]
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        default_branch = repository.get("default_branch") or "main"
+        base_ref = _github_api(token, "GET", f"/repos/{owner}/{repo}/git/ref/heads/{urllib.parse.quote(default_branch, safe='/')}")
+        parent_sha = base_ref["object"]["sha"]
+        _github_api(token, "POST", f"/repos/{owner}/{repo}/git/refs",
+                    {"ref": "refs/heads/" + branch, "sha": parent_sha})
+    parent_commit = _github_api(token, "GET", f"/repos/{owner}/{repo}/git/commits/{parent_sha}")
+    tree = _github_api(token, "POST", f"/repos/{owner}/{repo}/git/trees",
+                       {"base_tree": parent_commit["tree"]["sha"], "tree": tree_entries})
+    commit = _github_api(token, "POST", f"/repos/{owner}/{repo}/git/commits",
+                         {"message": body.commit_message.strip(), "tree": tree["sha"], "parents": [parent_sha]})
+    _github_api(token, "PATCH", f"/repos/{owner}/{repo}/git/refs/heads/{urllib.parse.quote(branch, safe='/')}",
+                {"sha": commit["sha"], "force": False})
+    return {"pushed": True, "repository": f"{owner}/{repo}", "branch": branch,
+            "commit_sha": commit["sha"], "commit_url": commit.get("html_url"),
+            "files_pushed": len(tree_entries)}
+
 @app.post("/api/staff/login")
 def staff_login(body: StaffLogin, request: Request, response: Response):
     expected = _staff_secret()
