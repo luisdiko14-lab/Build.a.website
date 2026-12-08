@@ -26,13 +26,21 @@ jobs:
       NEXUS_SESSION_MINUTES: "280"
 
     steps:
-      - name: Checkout NEXUS main branch
-        uses: actions/checkout@v4
-        with:
-          # Fetch the advertised branch ref instead of asking GitHub for the
-          # workflow-dispatch event SHA directly (which failed on this run).
-          ref: refs/heads/main
-          fetch-depth: 0
+      - name: Download NEXUS source archive (no Git object negotiation)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
+            -o /tmp/nexus-source.tar.gz
+          mkdir -p "$GITHUB_WORKSPACE"
+          tar -xzf /tmp/nexus-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
+          test -f package.json
+          test -f backend/requirements.txt
+          echo "NEXUS source archive extracted successfully."
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
