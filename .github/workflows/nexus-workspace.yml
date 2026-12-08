@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 280
     env:
-      NEXUS_WORKSPACE_NAME: \${{ inputs.workspace_name }}
+      NEXUS_WORKSPACE_NAME: ${{ inputs.workspace_name }}
       NEXUS_SESSION_MINUTES: "280"
       STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
       GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
@@ -54,9 +54,9 @@ jobs:
             ~/.cache/yarn
             ~/.bun/install/cache
             ~/.cache/composer
-          key: nexus-deps-\${{ runner.os }}-\${{ hashFiles('package.json', 'backend/requirements.txt') }}
+          key: nexus-deps-${{ runner.os }}-${{ hashFiles('package.json', 'backend/requirements.txt') }}
           restore-keys: |
-            nexus-deps-\${{ runner.os }}-
+            nexus-deps-${{ runner.os }}-
 
       - name: Install frontend dependencies
         run: npm install
@@ -95,8 +95,8 @@ jobs:
 
       - name: Verify named Cloudflare Tunnel secrets
         env:
-          TUNNEL_ID: \${{ secrets.TUNNEL_ID }}
-          TUNNEL_SECRET: \${{ secrets.TUNNEL_SECRET }}
+          TUNNEL_ID: ${{ secrets.TUNNEL_ID }}
+          TUNNEL_SECRET: ${{ secrets.TUNNEL_SECRET }}
         run: |
           if [ -z "$TUNNEL_ID" ]; then
             echo "::error::Missing TUNNEL_ID repository secret."
@@ -110,7 +110,7 @@ jobs:
 
       - name: Start the reserved named Cloudflare Tunnel
         env:
-          TUNNEL_SECRET: \${{ secrets.TUNNEL_SECRET }}
+          TUNNEL_SECRET: ${{ secrets.TUNNEL_SECRET }}
         run: |
           # TUNNEL_SECRET is the connector token. Keep it in the process environment only.
           nohup cloudflared tunnel run --token "$TUNNEL_SECRET" > logs/cloudflared.log 2>&1 &
@@ -151,7 +151,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nexus-workspace-logs-\${{ github.run_id }}
+          name: nexus-workspace-logs-${{ github.run_id }}
           path: logs/
           if-no-files-found: warn
           retention-days: 7
