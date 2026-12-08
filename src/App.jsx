@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import WorkspaceIDE, { STARTERS } from './WorkspaceIDE';
 import {
   Activity, ArrowUpRight, Bell, Blocks, Box, Check, ChevronDown, CircleHelp,
   Cloud, Code2, Command, FolderKanban, Gauge, Github, Globe2, HardDrive,
@@ -74,30 +75,6 @@ function SettingsPanel() {
     {message && <p className="settings-help" role="status">{message}</p>}
   </section>;
 }
-function WebEditor({ project, onBack, onSave }) {
-  const [source, setSource] = useState(project?.source || '<!doctype html>\n<html>\n<head><meta charset="utf-8"><title>My website</title></head>\n<body><h1>Hello, NEXUS!</h1></body>\n</html>');
-  const [preview, setPreview] = useState('');
-  const [logs, setLogs] = useState([{type:'info',text:'Debug console ready. Press Run to preview.'}]);
-  const [tab, setTab] = useState('code');
-  const [runKey, setRunKey] = useState(0);
-  const run = () => {
-    const closeScript = String.fromCharCode(60) + '/script>';
-    const bridge = '<script>window.addEventListener("error",e=>parent.postMessage({type:"nexus-log",level:"error",message:e.message},"*"));["log","warn","error"].forEach(k=>{const old=console[k];console[k]=function(){parent.postMessage({type:"nexus-log",level:k,message:Array.from(arguments).map(String).join(" ")},"*");old.apply(console,arguments)}});' + closeScript;
-    const bodyClose = source.toLowerCase().lastIndexOf('</body>');
-    const html = bodyClose >= 0 ? source.slice(0,bodyClose) + bridge + source.slice(bodyClose) : source + bridge;
-    setLogs([{type:'info',text:'Preview started.'}]); setPreview(html); setRunKey(v=>v+1); setTab('preview');
-  };
-  useEffect(() => { const receive = event => { if (event.data?.type === 'nexus-log') setLogs(items=>[...items.slice(-99),{type:event.data.level,text:event.data.message}]); }; window.addEventListener('message',receive); return () => window.removeEventListener('message',receive); }, []);
-  const save = () => { onSave({...project,source,updated:'Just now'}); setLogs(items=>[...items,{type:'success',text:'Saved in this browser.'}]); };
-  return <section className="editor-shell">
-    <div className="editor-toolbar"><button className="editor-back" onClick={onBack}><ArrowLeft size={15}/> Projects</button><div className="editor-project-name"><strong>{project?.name || 'Untitled website'}</strong><span>HTML · CSS · JS</span></div><div className="editor-actions"><button className="editor-button" onClick={save}><Save size={14}/> Save</button><button className="editor-run" onClick={run}><Play size={14}/> Debug / Run</button></div></div>
-    <div className="editor-workspace"><div className="editor-code-pane"><div className="editor-pane-title">index.html</div><textarea aria-label="Website source code" spellCheck="false" value={source} onChange={e=>setSource(e.target.value)}/></div>
-    <div className="editor-preview-pane"><div className="editor-tabs"><button onClick={()=>setTab('code')} className={tab==='code'?'selected':''}>Editor</button><button onClick={()=>setTab('preview')} className={tab==='preview'?'selected':''}>Preview</button><button onClick={()=>setTab('debug')} className={tab==='debug'?'selected':''}>Debug console</button><button onClick={run} className="editor-refresh"><RefreshCw size={13}/></button></div>
-    {tab==='preview' && <div className="preview-frame-wrap">{preview ? <iframe key={runKey} title="Website preview" sandbox="allow-scripts" srcDoc={preview}/> : <div className="editor-empty">Press Debug / Run to launch preview.</div>}</div>}
-    {tab==='code' && <div className="editor-empty"><Code2 size={26}/><strong>Code editor</strong><span>Edit the HTML, then run it to preview.</span></div>}
-    {tab==='debug' && <div className="debug-console"><div className="debug-console-head"><span>Console output</span><button onClick={()=>setLogs([])}>Clear</button></div>{logs.map((entry,i)=><div className={'debug-line '+entry.type} key={i}><span>{entry.type.toUpperCase()}</span><code>{entry.text}</code></div>)}</div>}</div></div>
-  </section>;
-}
 
 function StaffPanel() {
   const [password, setPassword] = useState('');
@@ -163,6 +140,7 @@ function App() {
 
   const filtered = useMemo(() => projects.filter(p => p.name.toLowerCase().includes(query.toLowerCase())), [projects, query]);
   const openProject = project => { setSelectedProject(project); setActive('Editor'); };
+  const createFromTemplate = name => { const files = STARTERS[name]; if (!files) return; const project = { id: Date.now(), name: name + ' website', kind: 'HTML · CSS · JS', status: 'Draft', updated: 'Just now', color: 'violet', icon: '✦', files, source: files['index.html'] || '' }; setProjects(items => { const next = [project, ...items]; localStorage.setItem('nexus-projects', JSON.stringify(next)); return next; }); openProject(project); };
   const saveProject = project => { setProjects(items => { const next = items.map(item => item.id === project.id ? project : item); localStorage.setItem('nexus-projects', JSON.stringify(next)); return next; }); setSelectedProject(project); };
   const createProject = () => {
     const name = window.prompt('What is your new website called?');
@@ -189,7 +167,7 @@ function App() {
       <div className="page-content">
         <section className="welcome-row"><div><div className="eyebrow"><Sparkles size={14}/> YOUR CREATIVE WORKSPACE</div><h1>{active === 'Overview' ? 'Good things start here.' : active}</h1><p>{active === 'Overview' ? 'Everything you need to create, build and ship your next idea.' : `Manage your NEXUS ${active.toLowerCase()}.`}</p></div><button className="primary-btn" onClick={createProject}><Plus size={17}/> New project</button></section>
 
-        {active === 'Editor' && <WebEditor key={selectedProject?.id || 'new'} project={selectedProject} onBack={()=>setActive('Projects')} onSave={saveProject}/>}
+        {active === 'Editor' && <WorkspaceIDE key={selectedProject?.id || 'new'} project={selectedProject} onBack={()=>setActive('Projects')} onSave={saveProject}/ >}
         {active === 'Settings' && <SettingsPanel/>}
         {active === 'Staff' && <StaffPanel/>}
         {active === 'Overview' && <div>
@@ -206,8 +184,8 @@ function App() {
         <section className="bottom-grid"><div className="panel"><div className="panel-heading"><div><h3>Quick start</h3><p>Jump straight into building.</p></div><Sparkles size={17}/></div><div className="quick-list"><button onClick={createProject}><div className="quick-icon"><Plus size={17}/></div><span><strong>Create a blank project</strong><small>Start with a clean canvas</small></span><ArrowUpRight size={15}/></button><button onClick={() => setActive('Templates')}><div className="quick-icon"><Blocks size={17}/></div><span><strong>Browse templates</strong><small>Find a head start for your site</small></span><ArrowUpRight size={15}/></button><button onClick={() => setActive('Settings')}><div className="quick-icon"><Github size={17}/></div><span><strong>Connect GitHub</strong><small>Link repositories and save your work</small></span><ArrowUpRight size={15}/></button></div></div><div className="panel activity-panel"><div className="panel-heading"><div><h3>Activity</h3><p>Your latest workspace events.</p></div><Activity size={17}/></div><div className="empty-activity"><div className="activity-orb"><Activity size={21}/></div><strong>It's quiet in here</strong><span>Your project activity will appear here as you build.</span></div></div></section>
         </div>}
 
-        {active === 'Projects' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Your projects</h3><p>Projects created in this browser session.</p></div><button className="primary-btn" onClick={createProject}><Plus size={15}/> New project</button></div><div className="projects-grid section-projects">{filtered.map(project => <article className="project-card" key={project.id}><div className={`project-thumb thumb-${project.color}`}><div className="thumb-window"><div className="window-dots"><i/><i/><i/></div><div className="thumb-layout"><div/><div/><div/><div/></div></div></div><div className="project-info"><h4>{project.name}</h4><div className="project-meta">{project.kind}</div><div className="project-bottom"><span className="status"><i/>{project.status}</span><span>{project.updated}</span></div></div></article>)}</div></section>}
-        {active === 'Templates' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Starter templates</h3><p>Choose a starting point for a new website.</p></div><Blocks size={18}/></div><div className="template-grid">{[['Landing page','Responsive marketing site'],['Portfolio','Personal portfolio and project gallery'],['Storefront','Product catalogue layout'],['Documentation','Docs and knowledge base']].map(([name,desc])=><button className="template-card" key={name} onClick={createProject}><div className="template-preview"><Command size={24}/></div><strong>{name}</strong><span>{desc}</span><em>Use template <ArrowUpRight size={13}/></em></button>)}</div></section>}
+        {active === 'Projects' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Your projects</h3><p>Projects created in this browser session.</p></div><button className="primary-btn" onClick={createProject}><Plus size={15}/> New project</button></div><div className="projects-grid section-projects">{filtered.map(project => <article className="project-card editor-project-card" key={project.id} onClick={()=>openProject(project)} role="button" tabIndex={0}><div className={`project-thumb thumb-${project.color}`}><div className="thumb-window"><div className="window-dots"><i/><i/><i/></div><div className="thumb-layout"><div/><div/><div/><div/></div></div></div><div className="project-info"><h4>{project.name}</h4><div className="project-meta">{project.kind}</div><div className="project-bottom"><span className="status"><i/>{project.status}</span><span>{project.updated}</span></div></div></article>)}</div></section>}
+        {active === 'Templates' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Starter templates</h3><p>Choose a starting point for a new website.</p></div><Blocks size={18}/></div><div className="template-grid">{[['Landing page','Responsive marketing site'],['Portfolio','Personal portfolio and project gallery'],['Storefront','Product catalogue layout'],['Documentation','Docs and knowledge base']].map(([name,desc])=><button className="template-card" key={name} onClick={()=>createFromTemplate(name)}><div className="template-preview"><Command size={24}/></div><strong>{name}</strong><span>{desc}</span><em>Use template <ArrowUpRight size={13}/></em></button>)}</div></section>}
         {active === 'Deployments' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Deployments</h3><p>Published site history will appear here when a deployment provider is connected.</p></div><Cloud size={18}/></div><div className="section-empty"><UploadCloud size={28}/><strong>No deployments yet</strong><span>Create a project, connect GitHub, and configure a deployment target to publish it.</span></div></section>}
         {active === 'Team' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Workspace team</h3><p>Collaborators and access management.</p></div><Users size={18}/></div><div className="section-empty"><Users size={28}/><strong>Personal workspace</strong><span>Invitations and role management are not enabled yet. This workspace is currently private to its owner.</span></div></section>}
         {active === 'Domains' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Custom domains</h3><p>Connect a domain to a published website.</p></div><Globe2 size={18}/></div><div className="section-empty"><Globe2 size={28}/><strong>No domains connected</strong><span>Domain verification and DNS management are not enabled in this build yet.</span></div></section>}
