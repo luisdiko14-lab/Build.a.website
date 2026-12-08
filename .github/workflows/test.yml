@@ -163,7 +163,7 @@ jobs:
             pid=$!
             echo "$pid" > tunnel.pid
             url=""
-            for wait in $(seq 1 45); do
+            for wait in $(seq 1 1); do
               url="$(grep -Eo 'https://[a-zA-Z0-9-]+\\.trycloudflare\\.com' "$log" | head -n 1 || true)"
               if [ -n "$url" ] && curl --fail --silent --show-error --max-time 10 "$url/api/health" >/dev/null 2>&1; then
                 echo "$url" > quick-tunnel-url.txt
