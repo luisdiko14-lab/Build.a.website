@@ -86,3 +86,14 @@ After the Phase 2 pull request is merged into the default branch:
 4. Open the reserved Cloudflare hostname configured for the named Tunnel.
 
 Required repository Actions secrets: `TUNNEL_ID`, `TUNNEL_SECRET`, and `STAFF_PASSWORD`. `GITHUB_CLIENT_ID` is optional until GitHub OAuth is activated. The workflow builds the Vite frontend, starts FastAPI, connects the same reserved named Tunnel, monitors the web server, and uploads logs after the session. The URL remains the same across runs, but the web app is online only while the Actions runner is active.
+
+
+## Workspace editor and terminal
+
+The dashboard now includes working starter templates for Landing pages, Portfolios, Storefronts, and Documentation. Selecting a template creates a project with separate `index.html`, `style.css`, and `script.js` files where applicable.
+
+Open a project to use the multi-file workspace editor. The Explorer switches between files, the Preview runs the current HTML/CSS/JS, and the integrated terminal accepts one command per line. Save stores a browser copy and attempts to write every project file to the running workspace.
+
+The workspace file and terminal APIs require a connected GitHub OAuth session or staff session. Terminal commands run without a shell, are limited to an allowlist, and have a 90-second timeout. Supported command families include npm, pnpm, yarn, bun, pip, Poetry, Composer, Python, Node, and Git. A workspace is stored under the runner's temporary workspace directory; it is not durable across a fresh ephemeral Actions runner unless separately exported or committed.
+
+**Still not complete:** visual drag-and-drop builder, GitHub-backed project/branch creation and manual push/diff/history, collaboration/team invitations, real deployments, custom-domain verification/DNS, rollback, and full multi-user isolation. Do not treat the current terminal runner as a hardened public multi-tenant sandbox.
