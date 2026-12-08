@@ -207,6 +207,33 @@ WORKSPACES = Path(os.getenv("NEXUS_WORKSPACES", "/tmp/nexus-workspaces")).resolv
 WORKSPACES.mkdir(parents=True, exist_ok=True)
 MAX_FILE_BYTES = 1_000_000
 ALLOWED_TERMINAL = {"pwd", "ls", "tree", "cat", "head", "tail"}
+TERMINAL_LOCK_SECONDS = 60
+_TERMINAL_LOCKOUTS = {}
+_DANGEROUS_TERMINAL_PATTERNS = [
+    re.compile(r"(^|[;&|\\s])rm\\s+.*(?:--no-preserve-root|(?:^|\\s)/(?:\\s|$))", re.I),
+    re.compile(r"(^|[;&|\\s])rm\\s+-(?:[a-z]*r[a-z]*f|[a-z]*f[a-z]*r)\\b", re.I),
+    re.compile(r"(^|[;&|\\s])(sudo|su|doas)\\b", re.I),
+    re.compile(r"(^|[;&|\\s])(mkfs(?:\\.[a-z0-9]+)?|fdisk|parted|dd|shred|wipefs|shutdown|reboot|poweroff|halt)\\b", re.I),
+]
+
+def _terminal_actor_key(request: Request) -> str:
+    staff_cookie = request.cookies.get(STAFF_COOKIE, "")
+    github_cookie = request.cookies.get(GITHUB_COOKIE, "")
+    identity = ("staff:" + staff_cookie) if staff_cookie else ("github:" + github_cookie)
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+def _terminal_lock_remaining(actor: str) -> int:
+    until = _TERMINAL_LOCKOUTS.get(actor, 0)
+    remaining = max(0, int(until - time.time() + 0.999))
+    if not remaining:
+        _TERMINAL_LOCKOUTS.pop(actor, None)
+    return remaining
+
+def _is_dangerous_terminal_command(command: str) -> bool:
+    normalized = command.lower().replace(chr(92), "/")
+    normalized = re.sub(r"[\"\x27]+", "", normalized)
+    normalized = re.sub(r"\\s+", " ", normalized).strip()
+    return any(pattern.search(normalized) for pattern in _DANGEROUS_TERMINAL_PATTERNS)
 
 class FileWrite(BaseModel):
     project: str = Field(min_length=1, max_length=80)
@@ -275,12 +302,19 @@ def workspace_write_file(body: FileWrite, request: Request):
 @app.post("/api/workspace/terminal")
 def workspace_terminal(body: TerminalCommand, request: Request):
     _workspace_access(request)
+    actor = _terminal_actor_key(request)
+    remaining = _terminal_lock_remaining(actor)
+    if remaining:
+        return JSONResponse(status_code=429, content={"detail": "Terminal temporarily locked after a dangerous command attempt.", "lockout_seconds": remaining})
+    if _is_dangerous_terminal_command(body.command):
+        _TERMINAL_LOCKOUTS[actor] = time.time() + TERMINAL_LOCK_SECONDS
+        return JSONResponse(status_code=403, content={"detail": "Dangerous command blocked before execution. Your terminal is locked for 60 seconds. Reason: attempted destructive or system-level command.", "lockout_seconds": TERMINAL_LOCK_SECONDS})
     try:
         args = shlex.split(body.command)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid command quoting.") from exc
     if not args or args[0] not in ALLOWED_TERMINAL:
-        raise HTTPException(status_code=403, detail="This terminal is currently read-only. Destructive commands and code/package execution are disabled until commands run inside an isolated per-user sandbox. Available commands: " + ", ".join(sorted(ALLOWED_TERMINAL)))
+        raise HTTPException(status_code=403, detail="This terminal is currently read-only. Code execution, package installation, and unapproved commands are disabled until commands run inside an isolated per-user sandbox. Available commands: " + ", ".join(sorted(ALLOWED_TERMINAL)))
     if any(token in body.command for token in (";", "&&", "||", "|", ">", "<", "`", "$(", "\\n")):
         raise HTTPException(status_code=400, detail="Shell operators are disabled. Run one command at a time.")
     root = _project_dir(body.project)
