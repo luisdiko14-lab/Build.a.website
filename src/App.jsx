@@ -22,20 +22,58 @@ const nav = [
 ];
 
 function SettingsPanel() {
-  const redirectUrl = `${window.location.origin}/api/auth/github/callback`;
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(redirectUrl); setCopied(true); }
-    catch { setCopied(false); }
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  const [config, setConfig] = useState({redirect_uri: window.location.origin + '/api/auth/github/callback', oauth_enabled: false});
+  const [connected, setConnected] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const refresh = async () => {
+    try {
+      const results = await Promise.all([
+        fetch('/api/auth/github/config', {cache:'no-store'}),
+        fetch('/api/auth/github/me', {credentials:'same-origin', cache:'no-store'})
+      ]);
+      if (results[0].ok) setConfig(await results[0].json());
+      if (results[1].ok) setConnected(await results[1].json());
+    } catch { setMessage('OAuth backend unavailable. Start the NEXUS workspace first.'); }
+  };
+  useEffect(() => { refresh(); }, []);
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true); setMessage('');
+    try {
+      const response = await fetch('/api/auth/github/config', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({client_id:clientId, client_secret:clientSecret})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not save credentials');
+      setClientSecret(''); setMessage('OAuth credentials saved in backend memory.');
+      await refresh();
+    } catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  };
+  const disconnect = async () => {
+    await fetch('/api/auth/github/disconnect', {method:'POST', credentials:'same-origin'});
+    setConnected({connected:false}); setMessage('GitHub disconnected.');
   };
   return <section className="panel settings-panel">
-    <div className="panel-heading"><div><h3>GitHub OAuth setup</h3><p>Use this exact URL in your GitHub OAuth App.</p></div><Github size={18}/></div>
-    <div className="oauth-url"><code>{redirectUrl}</code><button className="icon-text-btn" onClick={copy}><Check size={14}/>{copied ? 'Copied' : 'Copy URL'}</button></div>
+    <div className="panel-heading"><div><h3>GitHub connection</h3><p>Enter your OAuth credentials, save them, then connect your account.</p></div><Github size={18}/></div>
+    <form className="oauth-form" onSubmit={save}>
+      <label>OAuth Client ID<input value={clientId} onChange={e=>setClientId(e.target.value)} placeholder="Paste GitHub Client ID" autoComplete="off" required /></label>
+      <label>OAuth Client Secret<input type="password" value={clientSecret} onChange={e=>setClientSecret(e.target.value)} placeholder="Paste GitHub Client Secret" autoComplete="new-password" required /></label>
+      <div className="oauth-actions">
+        <button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Save credentials'}</button>
+        <button type="button" className="hero-secondary" disabled={!config.oauth_enabled} onClick={()=>window.location.assign('/api/auth/github/start')}><Github size={14}/> Connect GitHub <ExternalLink size={13}/></button>
+      </div>
+    </form>
+    <div className="oauth-url"><code>{config.redirect_uri}</code><button type="button" className="icon-text-btn" onClick={async()=>{try{await navigator.clipboard.writeText(config.redirect_uri);setMessage('Callback URL copied.')}catch{setMessage('Could not copy callback URL.')}}}><Check size={14}/>Copy callback URL</button></div>
     <div className="settings-note"><strong>Homepage URL</strong><code>{window.location.origin}</code></div>
-    <p className="settings-help">GitHub → Settings → Developer settings → OAuth Apps → Authorization callback URL. The callback route will be enabled when OAuth credentials and the server-side code-exchange module are configured. Never put the OAuth client secret in frontend code.</p>
+    <div className="oauth-status"><span className={connected?.connected ? 'connected-dot' : 'disconnected-dot'}/>{connected?.connected ? 'Connected as @' + connected.login : 'Not connected'}{connected?.connected && <button className="text-btn" type="button" onClick={disconnect}>Disconnect</button>}</div>
+    <p className="settings-help">In GitHub Developer Settings → OAuth Apps, set Homepage URL and Authorization callback URL to the values above. The Client Secret is sent only to the backend and never returned to the browser or stored in browser storage. Credentials are held in backend memory for this running session and must be entered again after the workspace restarts.</p>
+    {message && <p className="settings-help" role="status">{message}</p>}
   </section>;
 }
-
 function StaffPanel() {
   const [password, setPassword] = useState('');
   const [status, setStatus] = useState('checking');
@@ -124,7 +162,7 @@ function App() {
 
         {active === 'Settings' && <SettingsPanel/>}
         {active === 'Staff' && <StaffPanel/>}
-        <div style={{ display: active === 'Settings' || active === 'Staff' ? 'none' : 'contents' }}>
+        {active === 'Overview' && <div>
         <section className="hero-card"><div className="hero-glow glow-one"/><div className="hero-glow glow-two"/><div className="hero-content"><div className="hero-pill"><span className="pill-spark">✦</span> THE NEXT GENERATION WEB WORKSPACE</div><h2>From first idea<br/>to <span>live website.</span></h2><p>Design visually. Edit every line. Collaborate in real time.<br className="desktop-break"/> Deploy when you're ready.</p><div className="hero-buttons"><button className="hero-primary" onClick={createProject}>Create your first site <ArrowUpRight size={16}/></button><button className="hero-secondary" onClick={() => setActive('Templates')}>Explore templates</button></div></div><div className="hero-art" aria-hidden="true"><div className="orbit orbit-a"/><div className="orbit orbit-b"/><div className="orbit-core"><Command size={42}/></div><div className="float-card float-code"><Code2 size={15}/><span>Clean code</span><Check size={14}/></div><div className="float-card float-cloud"><Cloud size={16}/><span>Ready to deploy</span></div><div className="float-card float-speed"><Zap size={15}/><span>Live preview</span></div></div><div className="hero-foot"><span><Check size={14}/> Visual + code editor</span><span><Check size={14}/> GitHub-powered saving</span><span><Check size={14}/> Cloud deployments</span></div></section>
 
         <section className="section-heading"><div><h3>Your workspace</h3><p>A quick look at your projects and infrastructure.</p></div><button className="text-btn" onClick={() => setActive('Projects')}>View all projects <ArrowUpRight size={15}/></button></section>
@@ -136,7 +174,13 @@ function App() {
         </div>
 
         <section className="bottom-grid"><div className="panel"><div className="panel-heading"><div><h3>Quick start</h3><p>Jump straight into building.</p></div><Sparkles size={17}/></div><div className="quick-list"><button onClick={createProject}><div className="quick-icon"><Plus size={17}/></div><span><strong>Create a blank project</strong><small>Start with a clean canvas</small></span><ArrowUpRight size={15}/></button><button onClick={() => setActive('Templates')}><div className="quick-icon"><Blocks size={17}/></div><span><strong>Browse templates</strong><small>Find a head start for your site</small></span><ArrowUpRight size={15}/></button><button onClick={() => setActive('Settings')}><div className="quick-icon"><Github size={17}/></div><span><strong>Connect GitHub</strong><small>Link repositories and save your work</small></span><ArrowUpRight size={15}/></button></div></div><div className="panel activity-panel"><div className="panel-heading"><div><h3>Activity</h3><p>Your latest workspace events.</p></div><Activity size={17}/></div><div className="empty-activity"><div className="activity-orb"><Activity size={21}/></div><strong>It's quiet in here</strong><span>Your project activity will appear here as you build.</span></div></div></section>
-        </div>
+        </div>}
+
+        {active === 'Projects' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Your projects</h3><p>Projects created in this browser session.</p></div><button className="primary-btn" onClick={createProject}><Plus size={15}/> New project</button></div><div className="projects-grid section-projects">{filtered.map(project => <article className="project-card" key={project.id}><div className={`project-thumb thumb-${project.color}`}><div className="thumb-window"><div className="window-dots"><i/><i/><i/></div><div className="thumb-layout"><div/><div/><div/><div/></div></div></div><div className="project-info"><h4>{project.name}</h4><div className="project-meta">{project.kind}</div><div className="project-bottom"><span className="status"><i/>{project.status}</span><span>{project.updated}</span></div></div></article>)}</div></section>}
+        {active === 'Templates' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Starter templates</h3><p>Choose a starting point for a new website.</p></div><Blocks size={18}/></div><div className="template-grid">{[['Landing page','Responsive marketing site'],['Portfolio','Personal portfolio and project gallery'],['Storefront','Product catalogue layout'],['Documentation','Docs and knowledge base']].map(([name,desc])=><button className="template-card" key={name} onClick={createProject}><div className="template-preview"><Command size={24}/></div><strong>{name}</strong><span>{desc}</span><em>Use template <ArrowUpRight size={13}/></em></button>)}</div></section>}
+        {active === 'Deployments' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Deployments</h3><p>Published site history will appear here when a deployment provider is connected.</p></div><Cloud size={18}/></div><div className="section-empty"><UploadCloud size={28}/><strong>No deployments yet</strong><span>Create a project, connect GitHub, and configure a deployment target to publish it.</span></div></section>}
+        {active === 'Team' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Workspace team</h3><p>Collaborators and access management.</p></div><Users size={18}/></div><div className="section-empty"><Users size={28}/><strong>Personal workspace</strong><span>Invitations and role management are not enabled yet. This workspace is currently private to its owner.</span></div></section>}
+        {active === 'Domains' && <section className="panel workspace-section"><div className="panel-heading"><div><h3>Custom domains</h3><p>Connect a domain to a published website.</p></div><Globe2 size={18}/></div><div className="section-empty"><Globe2 size={28}/><strong>No domains connected</strong><span>Domain verification and DNS management are not enabled in this build yet.</span></div></section>}
         <footer><span>© 2026 NEXUS</span><span>CREATE. BUILD. DEPLOY.</span><span><span className="pulse-dot"/> All systems nominal</span></footer>
       </div>
     </main>
