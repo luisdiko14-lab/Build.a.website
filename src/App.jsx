@@ -17,9 +17,60 @@ const nav = [
     ['Overview', LayoutDashboard], ['Projects', FolderKanban], ['Templates', Blocks], ['Deployments', UploadCloud]
   ]},
   { title: 'Manage', items: [
-    ['Team', Users], ['Domains', Globe2], ['Settings', Settings]
+    ['Team', Users], ['Domains', Globe2], ['Settings', Settings], ['Staff', LifeBuoy]
   ]}
 ];
+
+function SettingsPanel() {
+  const redirectUrl = `${window.location.origin}/api/auth/github/callback`;
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(redirectUrl); setCopied(true); }
+    catch { setCopied(false); }
+  };
+  return <section className="panel settings-panel">
+    <div className="panel-heading"><div><h3>GitHub OAuth setup</h3><p>Use this exact URL in your GitHub OAuth App.</p></div><Github size={18}/></div>
+    <div className="oauth-url"><code>{redirectUrl}</code><button className="icon-text-btn" onClick={copy}><Check size={14}/>{copied ? 'Copied' : 'Copy URL'}</button></div>
+    <div className="settings-note"><strong>Homepage URL</strong><code>{window.location.origin}</code></div>
+    <p className="settings-help">GitHub → Settings → Developer settings → OAuth Apps → Authorization callback URL. The callback route will be enabled when OAuth credentials and the server-side code-exchange module are configured. Never put the OAuth client secret in frontend code.</p>
+  </section>;
+}
+
+function StaffPanel() {
+  const [password, setPassword] = useState('');
+  const [status, setStatus] = useState('checking');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    try {
+      const r = await fetch('/api/staff/me', { credentials: 'same-origin' });
+      const d = await r.json();
+      setStatus(d.authenticated ? 'authenticated' : 'locked');
+    } catch { setStatus('unavailable'); }
+  };
+  useEffect(() => { refresh(); }, []);
+  const login = async (e) => {
+    e.preventDefault(); setBusy(true); setMessage('');
+    try {
+      const r = await fetch('/api/staff/login', { method: 'POST', headers: {'Content-Type':'application/json'}, credentials: 'same-origin', body: JSON.stringify({password}) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || 'Staff sign-in failed');
+      setPassword(''); setStatus('authenticated'); setMessage('Staff access granted.');
+    } catch (err) { setMessage(err.message); }
+    finally { setBusy(false); }
+  };
+  const logout = async () => {
+    await fetch('/api/staff/logout', {method:'POST', credentials:'same-origin'});
+    setStatus('locked'); setMessage('Signed out.');
+  };
+  return <section className="panel staff-panel">
+    <div className="panel-heading"><div><h3>Staff access</h3><p>Restricted NEXUS administration area.</p></div><LifeBuoy size={18}/></div>
+    {status === 'authenticated' ? <div className="staff-success"><strong>You're signed in as staff.</strong><p>Staff-only tools will appear here as they are implemented.</p><button className="hero-secondary" onClick={logout}>Sign out</button></div> :
+      <form className="staff-login" onSubmit={login}><label htmlFor="staff-password">Staff password</label><input id="staff-password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter staff password" required/><button className="primary-btn" disabled={busy || status === 'unavailable'}>{busy ? 'Checking…' : 'Unlock staff area'}</button></form>}
+    {status === 'unavailable' && <p className="settings-help">Staff authentication API is unavailable.</p>}
+    {message && <p className="settings-help" role="status">{message}</p>}
+  </section>;
+}
 
 function App() {
   const [active, setActive] = useState('Overview');
@@ -71,6 +122,9 @@ function App() {
       <div className="page-content">
         <section className="welcome-row"><div><div className="eyebrow"><Sparkles size={14}/> YOUR CREATIVE WORKSPACE</div><h1>{active === 'Overview' ? 'Good things start here.' : active}</h1><p>{active === 'Overview' ? 'Everything you need to create, build and ship your next idea.' : `Manage your NEXUS ${active.toLowerCase()}.`}</p></div><button className="primary-btn" onClick={createProject}><Plus size={17}/> New project</button></section>
 
+        {active === 'Settings' && <SettingsPanel/>}
+        {active === 'Staff' && <StaffPanel/>}
+        <div style={{ display: active === 'Settings' || active === 'Staff' ? 'none' : 'contents' }}>
         <section className="hero-card"><div className="hero-glow glow-one"/><div className="hero-glow glow-two"/><div className="hero-content"><div className="hero-pill"><span className="pill-spark">✦</span> THE NEXT GENERATION WEB WORKSPACE</div><h2>From first idea<br/>to <span>live website.</span></h2><p>Design visually. Edit every line. Collaborate in real time.<br className="desktop-break"/> Deploy when you're ready.</p><div className="hero-buttons"><button className="hero-primary" onClick={createProject}>Create your first site <ArrowUpRight size={16}/></button><button className="hero-secondary" onClick={() => setActive('Templates')}>Explore templates</button></div></div><div className="hero-art" aria-hidden="true"><div className="orbit orbit-a"/><div className="orbit orbit-b"/><div className="orbit-core"><Command size={42}/></div><div className="float-card float-code"><Code2 size={15}/><span>Clean code</span><Check size={14}/></div><div className="float-card float-cloud"><Cloud size={16}/><span>Ready to deploy</span></div><div className="float-card float-speed"><Zap size={15}/><span>Live preview</span></div></div><div className="hero-foot"><span><Check size={14}/> Visual + code editor</span><span><Check size={14}/> GitHub-powered saving</span><span><Check size={14}/> Cloud deployments</span></div></section>
 
         <section className="section-heading"><div><h3>Your workspace</h3><p>A quick look at your projects and infrastructure.</p></div><button className="text-btn" onClick={() => setActive('Projects')}>View all projects <ArrowUpRight size={15}/></button></section>
@@ -82,6 +136,7 @@ function App() {
         </div>
 
         <section className="bottom-grid"><div className="panel"><div className="panel-heading"><div><h3>Quick start</h3><p>Jump straight into building.</p></div><Sparkles size={17}/></div><div className="quick-list"><button onClick={createProject}><div className="quick-icon"><Plus size={17}/></div><span><strong>Create a blank project</strong><small>Start with a clean canvas</small></span><ArrowUpRight size={15}/></button><button onClick={() => setActive('Templates')}><div className="quick-icon"><Blocks size={17}/></div><span><strong>Browse templates</strong><small>Find a head start for your site</small></span><ArrowUpRight size={15}/></button><button onClick={() => setActive('Settings')}><div className="quick-icon"><Github size={17}/></div><span><strong>Connect GitHub</strong><small>Link repositories and save your work</small></span><ArrowUpRight size={15}/></button></div></div><div className="panel activity-panel"><div className="panel-heading"><div><h3>Activity</h3><p>Your latest workspace events.</p></div><Activity size={17}/></div><div className="empty-activity"><div className="activity-orb"><Activity size={21}/></div><strong>It's quiet in here</strong><span>Your project activity will appear here as you build.</span></div></div></section>
+        </div>
         <footer><span>© 2026 NEXUS</span><span>CREATE. BUILD. DEPLOY.</span><span><span className="pulse-dot"/> All systems nominal</span></footer>
       </div>
     </main>
