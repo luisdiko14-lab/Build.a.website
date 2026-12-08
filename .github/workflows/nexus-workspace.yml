@@ -67,10 +67,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
-      - name: Install Cloudflare Tunnel client
+      - name: Install Cloudflare package signing key and repository
         run: |
-          curl --fail --location --retry 5 --retry-all-errors https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 --output /usr/local/bin/cloudflared
-          chmod +x /usr/local/bin/cloudflared
+          sudo mkdir -p --mode=0755 /usr/share/keyrings
+          curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' | sudo tee /etc/apt/sources.list.d/cloudflared.list
+          sudo apt-get update
+          sudo apt-get install -y cloudflared
           cloudflared --version
 
       - name: Start NEXUS workspace server
@@ -88,21 +91,27 @@ jobs:
           curl --fail http://127.0.0.1:8000/api/health
           curl --fail --silent http://127.0.0.1:8000/ >/dev/null
 
-      - name: Verify Cloudflare configuration
+      - name: Verify named Cloudflare Tunnel secrets
         env:
-          TUNNEL_TOKEN: \${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          TUNNEL_ID: \${{ secrets.TUNNEL_ID }}
+          TUNNEL_SECRET: \${{ secrets.TUNNEL_SECRET }}
         run: |
-          if [ -z "$TUNNEL_TOKEN" ]; then
-            echo "::error::Missing CLOUDFLARE_TUNNEL_TOKEN repository secret."
-            echo "Add a named Cloudflare Tunnel token in repository Actions secrets."
+          if [ -z "$TUNNEL_ID" ]; then
+            echo "::error::Missing TUNNEL_ID repository secret."
             exit 1
           fi
+          if [ -z "$TUNNEL_SECRET" ]; then
+            echo "::error::Missing TUNNEL_SECRET repository secret (the Tunnel token from Cloudflare Zero Trust)."
+            exit 1
+          fi
+          echo "Configured named Tunnel ID: $TUNNEL_ID"
 
-      - name: Start named Cloudflare Tunnel
+      - name: Start the reserved named Cloudflare Tunnel
         env:
-          TUNNEL_TOKEN: \${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          TUNNEL_SECRET: \${{ secrets.TUNNEL_SECRET }}
         run: |
-          nohup cloudflared tunnel run --token "$TUNNEL_TOKEN" > logs/cloudflared.log 2>&1 &
+          # TUNNEL_SECRET is the connector token. Keep it in the process environment only.
+          nohup cloudflared tunnel run --token "$TUNNEL_SECRET" > logs/cloudflared.log 2>&1 &
           echo $! > tunnel.pid
           sleep 8
           if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
@@ -115,7 +124,7 @@ jobs:
       - name: Keep workspace alive and monitor services
         run: |
           echo "NEXUS workspace is running. Session limit: 280 minutes."
-          echo "Configure the Cloudflare public hostname service as http://localhost:8000."
+          echo "The reserved Cloudflare hostname must route to http://localhost:8000."
           for minute in $(seq 1 270); do
             sleep 60
             if ! curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null; then
