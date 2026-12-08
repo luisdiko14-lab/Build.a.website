@@ -25,6 +25,7 @@ const nav = [
 function SettingsPanel() {
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
+  const [githubToken, setGithubToken] = useState('');
   const [config, setConfig] = useState({redirect_uri: window.location.origin + '/api/auth/github/callback', oauth_enabled: false});
   const [connected, setConnected] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -54,12 +55,15 @@ function SettingsPanel() {
     } catch (error) { setMessage(error.message); }
     finally { setBusy(false); }
   };
+  const connectWithToken = async (e) => { e.preventDefault(); setBusy(true); setMessage('Validating GitHub token…'); try { const response = await fetch('/api/auth/github/token', {method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({token:githubToken})}); const data=await response.json(); if(!response.ok) throw new Error(data.detail||'Token connection failed'); setGithubToken(''); setConnected(data); setMessage('Connected to GitHub as @'+data.login+' using a personal access token.'); } catch(error) { setMessage(error.message); } finally { setBusy(false); } };
   const disconnect = async () => {
     await fetch('/api/auth/github/disconnect', {method:'POST', credentials:'same-origin'});
     setConnected({connected:false}); setMessage('GitHub disconnected.');
   };
   return <section className="panel settings-panel">
-    <div className="panel-heading"><div><h3>GitHub connection</h3><p>Enter your OAuth credentials, save them, then connect your account.</p></div><Github size={18}/></div>
+    <div className="panel-heading"><div><h3>GitHub connection</h3><p>Connect with a Personal Access Token (recommended) or OAuth.</p></div><Github size={18}/></div>
+    <form className="oauth-form" onSubmit={connectWithToken}><label>GitHub Personal Access Token<input type="password" value={githubToken} onChange={e=>setGithubToken(e.target.value)} placeholder="github_pat_… or ghp_…" autoComplete="off" required /></label><div className="oauth-actions"><button className="primary-btn" disabled={busy||!githubToken}>{busy?'Connecting…':'Connect with token'}</button></div></form>
+    <p className="settings-help">Create a token in GitHub → Settings → Developer settings → Personal access tokens. Fine-grained token: grant Contents read and write access to each target repository (and Metadata read). Classic token: grant repo scope. Never paste a token into a public repo, issue, or chat.</p>
     <form className="oauth-form" onSubmit={save}>
       <label>OAuth Client ID<input value={clientId} onChange={e=>setClientId(e.target.value)} placeholder="Paste GitHub Client ID" autoComplete="off" required /></label>
       <label>OAuth Client Secret<input type="password" value={clientSecret} onChange={e=>setClientSecret(e.target.value)} placeholder="Paste GitHub Client Secret" autoComplete="new-password" required /></label>
@@ -70,8 +74,8 @@ function SettingsPanel() {
     </form>
     <div className="oauth-url"><code>{config.redirect_uri}</code><button type="button" className="icon-text-btn" onClick={async()=>{try{await navigator.clipboard.writeText(config.redirect_uri);setMessage('Callback URL copied.')}catch{setMessage('Could not copy callback URL.')}}}><Check size={14}/>Copy callback URL</button></div>
     <div className="settings-note"><strong>Homepage URL</strong><code>{window.location.origin}</code></div>
-    <div className="oauth-status"><span className={connected?.connected ? 'connected-dot' : 'disconnected-dot'}/>{connected?.connected ? 'Connected as @' + connected.login : 'Not connected'}{connected?.connected && <button className="text-btn" type="button" onClick={disconnect}>Disconnect</button>}</div>
-    <p className="settings-help">In GitHub Developer Settings → OAuth Apps, set Homepage URL and Authorization callback URL to the values above. The Client Secret is sent only to the backend and never returned to the browser or stored in browser storage. Credentials are held in backend memory for this running session and must be entered again after the workspace restarts.</p>
+    <div className="oauth-status"><span className={connected?.connected ? 'connected-dot' : 'disconnected-dot'}/>{connected?.connected ? 'Connected as @' + connected.login + (connected.auth_method === 'personal_access_token' ? ' · token' : ' · OAuth') : 'Not connected'}{connected?.connected && <button className="text-btn" type="button" onClick={disconnect}>Disconnect</button>}</div>
+    <p className="settings-help">In GitHub Developer Settings → OAuth Apps, set Homepage URL and Authorization callback URL to the values above. The token is sent directly to the backend over HTTPS, stored only in backend memory for this running session, and held in an HttpOnly session. It is never returned to browser JavaScript or stored in local storage. Reconnect after the workspace restarts.</p>
     {message && <p className="settings-help" role="status">{message}</p>}
   </section>;
 }
