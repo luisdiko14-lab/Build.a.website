@@ -167,7 +167,7 @@ function App() {
       <div className="page-content">
         <section className="welcome-row"><div><div className="eyebrow"><Sparkles size={14}/> YOUR CREATIVE WORKSPACE</div><h1>{active === 'Overview' ? 'Good things start here.' : active}</h1><p>{active === 'Overview' ? 'Everything you need to create, build and ship your next idea.' : `Manage your NEXUS ${active.toLowerCase()}.`}</p></div><button className="primary-btn" onClick={createProject}><Plus size={17}/> New project</button></section>
 
-        {active === 'Editor' && <WorkspaceIDE key={selectedProject?.id || 'new'} project={selectedProject} onBack={()=>setActive('Projects')} onSave={saveProject}/ >}
+        {active === 'Editor' && <WorkspaceIDE key={selectedProject?.id || 'new'} project={selectedProject} onBack={()=>setActive('Projects')} onSave={saveProject}/>}
         {active === 'Settings' && <SettingsPanel/>}
         {active === 'Staff' && <StaffPanel/>}
         {active === 'Overview' && <div>
