@@ -51,3 +51,25 @@ The hostname remains stable when the same named Tunnel is reused. The workspace 
 ## Planned modules
 
 GitHub OAuth, persistent project records, isolated terminal execution, seven package managers, visual builder, collaboration, templates, GitHub repository operations and Cloudflare/GitHub Pages deployments.
+
+
+## Phase 2 setup: staff access and Cloudflare Tunnel
+
+Add these repository Actions secrets:
+
+- \`STAFF_PASSWORD\`: the password used by the NEXUS Staff tab. It is checked only by the FastAPI server and is never sent to the browser except as the login request.
+- \`TUNNEL_ID\`: the ID of the named Cloudflare Tunnel reserved for NEXUS.
+- \`TUNNEL_SECRET\`: the connector token for that named Tunnel (Cloudflare Zero Trust → Networks → Tunnels → select your tunnel → Configure → Install connector).
+- \`GITHUB_CLIENT_ID\`: optional at this stage; used to show whether the OAuth client ID has been configured. Do not add the OAuth client secret to frontend code.
+
+The workflow installs \`cloudflared\` using Cloudflare's signed APT repository, then runs the named tunnel using \`TUNNEL_SECRET\`. \`TUNNEL_ID\` identifies the reserved tunnel for setup/verification; the token is the credential used by \`cloudflared tunnel run\`. On an ephemeral Actions runner, run the connector as a foreground/background process rather than installing a system service.
+
+Set the named Tunnel's public hostname to the same reserved hostname and route it to \`http://localhost:8000\`. Reusing the same Tunnel and hostname preserves the URL across workflow runs; it does not keep the site online when the Actions runner is stopped.
+
+### GitHub OAuth callback URL
+
+Open NEXUS → Settings → GitHub OAuth setup. Copy the displayed callback URL and paste it into the GitHub OAuth App's **Authorization callback URL** field. It is calculated from the actual NEXUS hostname, so configure the reserved Cloudflare hostname first. The callback handler is intentionally not activated until the OAuth code-exchange flow is implemented.
+
+### Staff tab
+
+Open NEXUS → Staff and enter the password stored in \`STAFF_PASSWORD\`. Successful login creates an eight-hour HttpOnly, SameSite=Strict signed session cookie. The staff password is never embedded in the frontend bundle. Rate limiting is currently per-process and should be replaced with shared persistent rate limiting before scaling to multiple workers.
