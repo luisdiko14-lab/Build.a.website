@@ -8,13 +8,13 @@ import time
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi.staticfiles import StaticFiles
 
 APP_STARTED = time.monotonic()
 ROOT = Path(__file__).resolve().parent.parent
+DIST = ROOT / "dist"
 app = FastAPI(title="NEXUS Workspace API", version="0.1.0")
 
-# In production, restrict origins to the configured NEXUS dashboard hostname.
 origins = [value.strip() for value in os.getenv("NEXUS_ALLOWED_ORIGINS", "").split(",") if value.strip()]
 if origins:
     app.add_middleware(
@@ -24,14 +24,6 @@ if origins:
         allow_methods=["GET", "POST"],
         allow_headers=["Authorization", "Content-Type"],
     )
-
-class WorkspaceInfo(BaseModel):
-    name: str = "NEXUS Workspace"
-    session_minutes: int = 280
-
-@app.get("/")
-def root():
-    return {"name": "NEXUS Workspace API", "version": "0.1.0", "docs": "/docs"}
 
 @app.get("/api/health")
 def health():
@@ -53,14 +45,11 @@ def workspace():
         "name": os.getenv("NEXUS_WORKSPACE_NAME", "NEXUS Workspace"),
         "status": "running",
         "session_minutes": int(os.getenv("NEXUS_SESSION_MINUTES", "280")),
-        "started_at": datetime.fromtimestamp(
-            APP_STARTED + time.time() - time.monotonic(), timezone.utc
-        ).isoformat(),
+        "uptime_seconds": round(time.monotonic() - APP_STARTED, 2),
     }
 
 @app.get("/api/config")
 def config():
-    # Only non-secret public configuration is returned to the browser.
     return {
         "product": "NEXUS",
         "preview_base_path": "/web/",
@@ -76,3 +65,7 @@ def config():
 @app.get("/api/ready")
 def ready():
     return JSONResponse({"ready": True})
+
+# One origin serves both API and dashboard through the named Cloudflare Tunnel.
+if DIST.is_dir():
+    app.mount("/", StaticFiles(directory=DIST, html=True), name="dashboard")
