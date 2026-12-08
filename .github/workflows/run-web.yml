@@ -24,8 +24,6 @@ jobs:
     env:
       NEXUS_WORKSPACE_NAME: ${{ inputs.workspace_name }}
       NEXUS_SESSION_MINUTES: "280"
-      STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
-      GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
 
     steps:
       - name: Checkout NEXUS
@@ -89,6 +87,9 @@ jobs:
           echo "Reserved Tunnel ID is configured."
 
       - name: Start NEXUS API and web server
+        env:
+          STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
+          GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
         run: |
           mkdir -p logs
           nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8000 > logs/backend.log 2>&1 &
