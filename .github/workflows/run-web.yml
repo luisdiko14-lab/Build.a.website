@@ -98,22 +98,34 @@ jobs:
           test -n "$TUNNEL_SECRET" || { echo "::error::Missing Actions secret TUNNEL_SECRET"; exit 1; }
           echo "Reserved Tunnel ID is configured."
 
-      - name: Start NEXUS API and web server
+      - name: Start NEXUS API and web server with HTTPS
         env:
           STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
           GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
         run: |
-          mkdir -p logs
-          nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8000 > logs/backend.log 2>&1 &
+          set -euo pipefail
+          mkdir -p logs tls
+          # Create a short-lived, self-signed origin certificate for the
+          # localhost HTTPS service used by the Cloudflare Tunnel.
+          openssl req -x509 -nodes -newkey rsa:2048 -sha256 -days 2 \
+            -keyout tls/nexus-origin.key \
+            -out tls/nexus-origin.crt \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          chmod 600 tls/nexus-origin.key
+          nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8000 \
+            --ssl-keyfile tls/nexus-origin.key \
+            --ssl-certfile tls/nexus-origin.crt \
+            > logs/backend.log 2>&1 &
           echo $! > backend.pid
           for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null; then
+            if curl --insecure --fail --silent https://127.0.0.1:8000/api/health >/dev/null; then
               break
             fi
             sleep 2
           done
-          curl --fail http://127.0.0.1:8000/api/health
-          curl --fail --silent http://127.0.0.1:8000/ >/dev/null
+          curl --insecure --fail https://127.0.0.1:8000/api/health
+          curl --insecure --fail --silent https://127.0.0.1:8000/ >/dev/null
 
       - name: Connect the reserved Cloudflare Tunnel
         env:
@@ -135,7 +147,7 @@ jobs:
           echo "Session target: 280 minutes; runner timeout includes startup and shutdown."
           for minute in $(seq 1 265); do
             sleep 60
-            curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null || {
+            curl --fail --silent https://127.0.0.1:8000/api/health >/dev/null || {
               echo "::error::NEXUS web server health check failed."
               tail -n 100 logs/backend.log || true
               exit 1
