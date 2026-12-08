@@ -60,7 +60,7 @@ jobs:
             nexus-run-web-${{ runner.os }}-
 
       - name: Install frontend dependencies
-        run: npm ci
+        run: npm install
 
       - name: Build NEXUS website
         run: npm run build
