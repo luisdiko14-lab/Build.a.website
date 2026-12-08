@@ -97,7 +97,7 @@ jobs:
 
           url=""
           healthy=0
-          for attempt in $(seq 1 90); do
+          for attempt in $(seq 1 65); do
             if ! kill -0 "$pid" 2>/dev/null; then
               echo "::warning::localhost.run SSH process exited before becoming healthy."
               cat logs/localhost-run.log || true
