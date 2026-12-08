@@ -98,6 +98,19 @@ jobs:
           test -n "$TUNNEL_SECRET" || { echo "::error::Missing Actions secret TUNNEL_SECRET"; exit 1; }
           echo "Reserved Tunnel ID is configured."
 
+      - name: Update DNSExit IP and refresh every 12 minutes
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$UPDATE_KEY" || { echo "::error::Missing Actions secret UPDATE_KEY"; exit 1; }
+          chmod +x ipupdate.sh
+          ./ipupdate.sh
+          nohup bash -c 'while true; do sleep 720; ./ipupdate.sh; done' \
+            > logs/ipupdate-loop.log 2>&1 &
+          echo $! > ipupdate.pid
+          echo "DNSExit IP update completed; refresh loop runs every 12 minutes."
+
       - name: Start NEXUS API and web server
         env:
           STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
