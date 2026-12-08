@@ -26,7 +26,7 @@ jobs:
       NEXUS_SESSION_MINUTES: "280"
 
     steps:
-      - name: Download NEXUS source archive (no Git object negotiation)
+      - name: Download NEXUS source archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -36,11 +36,9 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
             -o /tmp/nexus-source.tar.gz
-          mkdir -p "$GITHUB_WORKSPACE"
           tar -xzf /tmp/nexus-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
           test -f package.json
           test -f backend/requirements.txt
-          echo "NEXUS source archive extracted successfully."
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -54,7 +52,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Restore all NEXUS package caches
+      - name: Restore package caches
         uses: actions/cache@v4
         with:
           path: |
@@ -72,7 +70,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
-      - name: Build NEXUS website
+      - name: Build NEXUS
         run: npm run build
 
       - name: Install backend dependencies
@@ -80,7 +78,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
-      - name: Install Cloudflare cloudflared from signed APT repository
+      - name: Install cloudflared
         run: |
           sudo mkdir -p --mode=0755 /usr/share/keyrings
           curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
@@ -89,21 +87,7 @@ jobs:
           sudo apt-get install -y cloudflared
           cloudflared --version
 
-      - name: Update DNSExit IP to the router address
-        env:
-          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
-          DNS_EXIT_IP: "193.187.100.113"
-          DNS_EXIT_HOST: "nexuswebbuilder.jo3.org"
-        run: |
-          set -euo pipefail
-          test -n "$UPDATE_KEY" || { echo "::error::Missing Actions secret UPDATE_KEY"; exit 1; }
-          chmod +x ipupdate.sh
-          ./ipupdate.sh
-          nohup bash -c 'while true; do sleep 720; ./ipupdate.sh; done' > logs/ipupdate-loop.log 2>&1 &
-          echo $! > ipupdate.pid
-          echo "DNSExit will refresh the explicit router IP every 12 minutes."
-
-      - name: Start NEXUS API and web server
+      - name: Start NEXUS on port 8080
         env:
           STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
           GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
@@ -112,99 +96,85 @@ jobs:
           mkdir -p logs
           nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8080 > logs/backend.log 2>&1 &
           echo $! > backend.pid
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:8080/api/health >/dev/null; then break; fi
+          ready=0
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:8080/api/health >/dev/null; then
+              ready=1
+              break
+            fi
             sleep 2
           done
+          if [ "$ready" -ne 1 ]; then
+            cat logs/backend.log
+            echo "::error::NEXUS did not start on port 8080."
+            exit 1
+          fi
           curl --fail http://127.0.0.1:8080/api/health
           curl --fail --silent http://127.0.0.1:8080/ >/dev/null
+          echo "NEXUS origin is healthy at http://127.0.0.1:8080"
 
-      - name: Start reserved tunnel or account-free Quick Tunnel fallback
-        env:
-          TUNNEL_SECRET: ${{ secrets.TUNNEL_SECRET }}
+      - name: Create account-free Cloudflare Quick Tunnel
         run: |
           set -euo pipefail
-          mkdir -p logs
-          start_quick_tunnel() {
-            echo "Starting a new account-free Cloudflare Quick Tunnel..."
-            nohup cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate > logs/quick-tunnel.log 2>&1 &
-            echo $! > tunnel.pid
-            echo "quick" > tunnel.mode
-            for attempt in $(seq 1 30); do
-              QUICK_URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' logs/quick-tunnel.log | head -n 1 || true)"
-              if [ -n "$QUICK_URL" ]; then
-                echo "$QUICK_URL" | tee quick-tunnel-url.txt
-                echo "::notice title=NEXUS Quick Tunnel::$QUICK_URL"
-                return 0
+          echo "Creating an anonymous Cloudflare Quick Tunnel (no account, token, or custom domain)."
+          for attempt in 1 2 3; do
+            log="logs/quick-tunnel-$attempt.log"
+            rm -f "$log"
+            cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate --loglevel info >"$log" 2>&1 &
+            pid=$!
+            echo "$pid" > tunnel.pid
+            url=""
+            for wait in $(seq 1 45); do
+              url="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$log" | head -n 1 || true)"
+              if [ -n "$url" ]; then
+                if curl --fail --silent --show-error --max-time 10 "$url/api/health" >/dev/null 2>&1; then
+                  echo "$url" > quick-tunnel-url.txt
+                  echo "$pid" > quick-tunnel.pid
+                  echo "::notice title=NEXUS public URL::$url"
+                  echo "Account-free tunnel is live: $url"
+                  exit 0
+                fi
               fi
-              if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then cat logs/quick-tunnel.log; return 1; fi
+              if ! kill -0 "$pid" 2>/dev/null; then
+                break
+              fi
               sleep 2
             done
-            cat logs/quick-tunnel.log
-            echo "::error::Quick Tunnel did not provide a public URL."
-            return 1
-          }
+            echo "Quick Tunnel attempt $attempt failed; stopping it and retrying."
+            cat "$log" || true
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            sleep 5
+          done
+          echo "::error::Could not establish an account-free Quick Tunnel after 3 attempts."
+          exit 1
 
-          if [ -n "${TUNNEL_SECRET:-}" ]; then
-            echo "Trying the reserved Cloudflare Tunnel first..."
-            nohup cloudflared tunnel run --token "$TUNNEL_SECRET" > logs/cloudflared.log 2>&1 &
-            echo $! > tunnel.pid
-            echo "reserved" > tunnel.mode
-            sleep 10
-            if kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
-              echo "Reserved Cloudflare Tunnel process is running."
-            else
-              echo "Reserved Tunnel failed; switching to a fresh Quick Tunnel."
-              cat logs/cloudflared.log || true
-              start_quick_tunnel
-            fi
-          else
-            echo "TUNNEL_SECRET is not configured; using Quick Tunnel fallback."
-            start_quick_tunnel
-          fi
-
-      - name: Keep Run Web session online with automatic tunnel fallback
+      - name: Keep NEXUS and Quick Tunnel online
         run: |
           set -euo pipefail
-          echo "NEXUS Web session started: $NEXUS_WORKSPACE_NAME"
-          echo "Session target: 280 minutes; runner timeout includes startup and shutdown."
+          echo "NEXUS session: $NEXUS_WORKSPACE_NAME"
+          echo "PUBLIC URL: $(cat quick-tunnel-url.txt)"
           for minute in $(seq 1 265); do
             sleep 60
-            curl --fail --silent http://127.0.0.1:8080/api/health >/dev/null || {
-              echo "::error::NEXUS web server health check failed."
+            if ! curl --fail --silent http://127.0.0.1:8080/api/health >/dev/null; then
+              echo "::error::NEXUS origin health check failed."
               tail -n 100 logs/backend.log || true
               exit 1
-            }
-
-            if [ "$(cat tunnel.mode)" = "reserved" ] && ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
-              echo "::warning::Reserved Tunnel stopped. Starting an account-free Quick Tunnel fallback."
-              nohup cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate > logs/quick-tunnel.log 2>&1 &
-              echo $! > tunnel.pid
-              echo "quick" > tunnel.mode
-              for attempt in $(seq 1 30); do
-                QUICK_URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' logs/quick-tunnel.log | head -n 1 || true)"
-                if [ -n "$QUICK_URL" ]; then
-                  echo "$QUICK_URL" | tee quick-tunnel-url.txt
-                  echo "::notice title=NEXUS Quick Tunnel fallback::$QUICK_URL"
-                  break
-                fi
-                kill -0 "$(cat tunnel.pid)" 2>/dev/null || { cat logs/quick-tunnel.log; exit 1; }
-                sleep 2
-              done
-              test -s quick-tunnel-url.txt || { echo "::error::Quick Tunnel fallback did not start."; exit 1; }
             fi
-
-            kill -0 "$(cat tunnel.pid)" 2>/dev/null || {
-              echo "::error::Active Cloudflare tunnel stopped."
-              tail -n 100 logs/quick-tunnel.log logs/cloudflared.log 2>/dev/null || true
+            if ! kill -0 "$(cat quick-tunnel.pid)" 2>/dev/null; then
+              echo "::error::Account-free Cloudflare Quick Tunnel process stopped."
+              tail -n 100 logs/quick-tunnel-*.log || true
               exit 1
-            }
-
-            if [ "$((minute % 5))" -eq 0 ]; then echo "NEXUS Web heartbeat: minute $minute / 265"; fi
-            if [ "$minute" -eq 250 ]; then echo "::warning::NEXUS Web session will end in approximately 15 minutes."; fi
+            fi
+            if [ "$((minute % 5))" -eq 0 ]; then
+              echo "NEXUS heartbeat: minute $minute / 265"
+            fi
+            if [ "$minute" -eq 250 ]; then
+              echo "::warning::NEXUS session will end in approximately 15 minutes."
+            fi
           done
 
-      - name: Upload Run Web logs and fallback URL
+      - name: Upload logs and public URL
         if: always()
         uses: actions/upload-artifact@v4
         with:
