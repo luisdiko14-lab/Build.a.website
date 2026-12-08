@@ -78,32 +78,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
-      - name: Start free localhost.run SSH tunnel
+      - name: Start free tunnl.gg SSH tunnel
         id: public_tunnel
         run: |
           set -euo pipefail
           mkdir -p logs
-          echo "Starting localhost.run free SSH tunnel (no Cloudflare account or tunnel secrets)."
-          ssh -T -o StrictHostKeyChecking=accept-new \
+          echo "Starting tunnl.gg anonymous HTTPS tunnel (no account or token)."
+          # tunnl.gg supports machine-readable JSON output for background CI use.
+          ssh -n -T \
+            -o StrictHostKeyChecking=accept-new \
             -o ExitOnForwardFailure=yes \
             -o ServerAliveInterval=30 \
             -o ServerAliveCountMax=3 \
             -o ConnectTimeout=20 \
-            -R 80:127.0.0.1:8080 \
-            nokey@localhost.run > logs/localhost-run.log 2>&1 &
+            -R 80:localhost:8080 \
+            proxy.tunnl.gg output=json > logs/tunnl-gg.jsonl 2>&1 &
           pid=$!
           echo "$pid" > tunnel.pid
-          echo "$pid" > localhost-run.pid
+          echo "$pid" > tunnl-gg.pid
 
           url=""
           healthy=0
           for attempt in $(seq 1 65); do
             if ! kill -0 "$pid" 2>/dev/null; then
-              echo "::warning::localhost.run SSH process exited before becoming healthy."
-              cat logs/localhost-run.log || true
+              echo "::warning::tunnl.gg SSH process exited before becoming healthy."
+              cat logs/tunnl-gg.jsonl || true
               exit 1
             fi
-            url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.localhost\.run' logs/localhost-run.log | head -n 1 || true)"
+            if grep -q '"event":"tunnel"' logs/tunnl-gg.jsonl 2>/dev/null; then
+              url="$(grep '"event":"tunnel"' logs/tunnl-gg.jsonl | head -n 1 | jq -r '.url // empty' || true)"
+            fi
             if [ -n "$url" ] && curl --fail --silent --show-error --max-time 10 "$url/api/health" >/dev/null 2>&1; then
               healthy=1
               break
@@ -112,20 +116,20 @@ jobs:
           done
 
           if [ "$healthy" -ne 1 ]; then
-            echo "::error::localhost.run did not provide a healthy public URL."
-            cat logs/localhost-run.log || true
+            echo "::error::tunnl.gg did not provide a healthy public URL within 2 minutes 10 seconds."
+            cat logs/tunnl-gg.jsonl || true
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
             exit 1
           fi
 
-          echo "$url" > localhost-run-url.txt
+          echo "$url" > tunnl-gg-url.txt
           echo "$url" > public-url.txt
-          echo "localhost-run" > tunnel-mode.txt
+          echo "tunnl-gg" > tunnel-mode.txt
           echo "::notice title=NEXUS public URL::$url"
           echo "NEXUS is publicly reachable at $url"
 
-      - name: Keep NEXUS and localhost.run tunnel online
+      - name: Keep NEXUS and tunnl.gg tunnel online
         run: |
           set -euo pipefail
           echo "NEXUS session: $NEXUS_WORKSPACE_NAME"
@@ -139,7 +143,7 @@ jobs:
             fi
             if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
               echo "::error::Cloudflare tunnel process stopped."
-              tail -n 100 logs/*.log || true
+              tail -n 100 logs/* || true
               exit 1
             fi
             if ! curl --fail --silent --max-time 10 "$(cat public-url.txt)/api/health" >/dev/null; then
@@ -162,6 +166,8 @@ jobs:
             logs/
             quick-tunnel-url.txt
             localhost-run-url.txt
+            tunnl-gg-url.txt
+            tunnl-gg.jsonl
             public-url.txt
             tunnel-mode.txt
           if-no-files-found: warn
