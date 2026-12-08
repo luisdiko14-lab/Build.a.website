@@ -14,9 +14,18 @@ jobs:
     name: Frontend build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download source archive (SHA-256 repository compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --retry-all-errors \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" \
+            -o /tmp/nexus-source.tar.gz
+          tar -xzf /tmp/nexus-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
+          test -f package.json
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -27,9 +36,18 @@ jobs:
     name: Backend validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download source archive (SHA-256 repository compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --retry-all-errors \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" \
+            -o /tmp/nexus-source.tar.gz
+          tar -xzf /tmp/nexus-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
+          test -f backend/requirements.txt
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
