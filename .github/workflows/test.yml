@@ -1,0 +1,230 @@
+name: Run Web
+
+on:
+  workflow_dispatch:
+    inputs:
+      workspace_name:
+        description: "Name for this NEXUS web session"
+        required: true
+        default: "NEXUS Web"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-reserved-web-tunnel
+  cancel-in-progress: false
+
+jobs:
+  run-web:
+    name: Build and run NEXUS Web
+    runs-on: ubuntu-latest
+    timeout-minutes: 280
+    env:
+      NEXUS_WORKSPACE_NAME: ${{ inputs.workspace_name }}
+      NEXUS_SESSION_MINUTES: "280"
+
+    steps:
+      - name: Download NEXUS source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-all-errors \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/refs/heads/main" \
+            -o /tmp/nexus-source.tar.gz
+          tar -xzf /tmp/nexus-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
+          test -f package.json
+          test -f backend/requirements.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Restore package caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/pip
+            ~/.cache/pypoetry
+            ~/.cache/pnpm
+            ~/.cache/yarn
+            ~/.bun/install/cache
+            ~/.cache/composer
+          key: nexus-run-web-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'backend/requirements.txt') }}
+          restore-keys: |
+            nexus-run-web-${{ runner.os }}-
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build NEXUS
+        run: npm run build
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Install cloudflared
+        run: |
+          sudo mkdir -p --mode=0755 /usr/share/keyrings
+          curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' | sudo tee /etc/apt/sources.list.d/cloudflared.list
+          sudo apt-get update
+          sudo apt-get install -y cloudflared
+          cloudflared --version
+
+      - name: Start NEXUS on port 8080
+        env:
+          STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
+          GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8080 > logs/backend.log 2>&1 &
+          echo $! > backend.pid
+          ready=0
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:8080/api/health >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat logs/backend.log
+            echo "::error::NEXUS did not start on port 8080."
+            exit 1
+          fi
+          curl --fail http://127.0.0.1:8080/api/health
+          curl --fail --silent http://127.0.0.1:8080/ >/dev/null
+          echo "NEXUS origin is healthy at http://127.0.0.1:8080"
+
+      - name: Start reserved Cloudflare Tunnel (preferred)
+        id: reserved_tunnel
+        continue-on-error: true
+        env:
+          TUNNEL_ID: ${{ secrets.TUNNEL_ID }}
+          TUNNEL_SECRET: ${{ secrets.TUNNEL_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TUNNEL_ID:-}" ] || [ -z "${TUNNEL_SECRET:-}" ]; then
+            echo "Reserved tunnel secrets are not configured; using Quick Tunnel fallback."
+            exit 1
+          fi
+          echo "Starting reserved Cloudflare Tunnel: $TUNNEL_ID"
+          nohup cloudflared tunnel run --token "$TUNNEL_SECRET" > logs/reserved-tunnel.log 2>&1 &
+          pid=$!
+          echo "$pid" > tunnel.pid
+          echo "$pid" > reserved-tunnel.pid
+          for attempt in $(seq 1 45); do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "Reserved tunnel process exited."
+              cat logs/reserved-tunnel.log || true
+              exit 1
+            fi
+            # Cloudflare's dashboard route is expected to publish this hostname.
+            if curl --fail --silent --show-error --max-time 8 https://www.nexuswebbuilder.jo3.org/api/health >/dev/null 2>&1; then
+              echo "https://www.nexuswebbuilder.jo3.org" > public-url.txt
+              echo "reserved" > tunnel-mode.txt
+              echo "::notice title=NEXUS reserved tunnel URL::https://www.nexuswebbuilder.jo3.org"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Reserved tunnel did not pass the public health check."
+          cat logs/reserved-tunnel.log || true
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          exit 1
+
+      - name: Create account-free Cloudflare Quick Tunnel fallback
+        if: steps.reserved_tunnel.outcome != 'success'
+        run: |
+          set -euo pipefail
+          echo "Reserved tunnel unavailable; creating an anonymous Cloudflare Quick Tunnel."
+          for attempt in 1 2 3; do
+            log="logs/quick-tunnel-$attempt.log"
+            rm -f "$log"
+            cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate --loglevel info >"$log" 2>&1 &
+            pid=$!
+            echo "$pid" > tunnel.pid
+            url=""
+            for wait in $(seq 1 45); do
+              url="$(grep -Eo 'https://[a-zA-Z0-9-]+\\.trycloudflare\\.com' "$log" | head -n 1 || true)"
+              if [ -n "$url" ] && curl --fail --silent --show-error --max-time 10 "$url/api/health" >/dev/null 2>&1; then
+                echo "$url" > quick-tunnel-url.txt
+                echo "$url" > public-url.txt
+                echo "quick" > tunnel-mode.txt
+                echo "$pid" > quick-tunnel.pid
+                echo "Public URL: $url"
+                echo "::notice title=NEXUS public URL::$url"
+                exit 0
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            echo "Quick Tunnel attempt $attempt failed; retrying."
+            cat "$log" || true
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            sleep 5
+          done
+          echo "::error::Neither the reserved tunnel nor Quick Tunnel could be established."
+          exit 1
+
+      - name: Keep NEXUS and Quick Tunnel online
+        run: |
+          set -euo pipefail
+          echo "NEXUS session: $NEXUS_WORKSPACE_NAME"
+          echo "PUBLIC URL: $(cat public-url.txt)"
+          for minute in $(seq 1 1); do
+            sleep 1
+            if ! curl --fail --silent http://127.0.0.1:8080/api/health >/dev/null; then
+              echo "::error::NEXUS origin health check failed."
+              tail -n 100 logs/backend.log || true
+              exit 1
+            fi
+            if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
+              echo "::error::Cloudflare tunnel process stopped."
+              tail -n 100 logs/*.log || true
+              exit 1
+            fi
+            if [ "$(cat tunnel-mode.txt)" = "reserved" ] && ! curl --fail --silent --max-time 10 https://www.nexuswebbuilder.jo3.org/api/health >/dev/null; then
+              echo "::error::Reserved tunnel public health check failed."
+              tail -n 100 logs/reserved-tunnel.log || true
+              exit 1
+            fi
+            if [ "$((minute % 5))" -eq 0 ]; then
+              echo "NEXUS heartbeat: minute $minute / 1"
+            fi
+            if [ "$minute" -eq 250 ]; then
+              echo "::warning::NEXUS session will end in approximately 15 minutes."
+            fi
+          done
+
+      - name: Upload logs and public URL
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-run-web-logs-${{ github.run_id }}
+          path: |
+            logs/
+            quick-tunnel-url.txt
+            public-url.txt
+            tunnel-mode.txt
+          if-no-files-found: warn
+          retention-days: 7
