@@ -81,8 +81,10 @@ function WebEditor({ project, onBack, onSave }) {
   const [tab, setTab] = useState('code');
   const [runKey, setRunKey] = useState(0);
   const run = () => {
-    const bridge = '<script>window.addEventListener("error",e=>parent.postMessage({type:"nexus-log",level:"error",message:e.message},"*"));["log","warn","error"].forEach(k=>{const old=console[k];console[k]=function(){parent.postMessage({type:"nexus-log",level:k,message:Array.from(arguments).map(String).join(" ")},"*");old.apply(console,arguments)}});<\\/script>';
-    const html = /<\\/body>/i.test(source) ? source.replace(/<\\/body>/i, bridge+'</body>') : source+bridge;
+    const closeScript = String.fromCharCode(60) + '/script>';
+    const bridge = '<script>window.addEventListener("error",e=>parent.postMessage({type:"nexus-log",level:"error",message:e.message},"*"));["log","warn","error"].forEach(k=>{const old=console[k];console[k]=function(){parent.postMessage({type:"nexus-log",level:k,message:Array.from(arguments).map(String).join(" ")},"*");old.apply(console,arguments)}});' + closeScript;
+    const bodyClose = source.toLowerCase().lastIndexOf('</body>');
+    const html = bodyClose >= 0 ? source.slice(0,bodyClose) + bridge + source.slice(bodyClose) : source + bridge;
     setLogs([{type:'info',text:'Preview started.'}]); setPreview(html); setRunKey(v=>v+1); setTab('preview');
   };
   useEffect(() => { const receive = event => { if (event.data?.type === 'nexus-log') setLogs(items=>[...items.slice(-99),{type:event.data.level,text:event.data.message}]); }; window.addEventListener('message',receive); return () => window.removeEventListener('message',receive); }, []);
