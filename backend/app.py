@@ -91,7 +91,7 @@ def workspace():
 def config():
     return {"product": "NEXUS", "preview_base_path": "/web/",
             "features": {"workspace_monitor": True, "staff_auth": True,
-                         "package_installation": False, "terminal": False,
+                         "package_installation": True, "terminal": True, "file_editor": True, "templates": True,
                          "github_oauth": True, "visual_builder": False}}
 
 @app.get("/api/auth/github/config")
