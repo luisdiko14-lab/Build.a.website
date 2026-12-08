@@ -91,7 +91,7 @@ def workspace():
 def config():
     return {"product": "NEXUS", "preview_base_path": "/web/",
             "features": {"workspace_monitor": True, "staff_auth": True,
-                         "package_installation": False, "terminal": "read-only", "file_editor": True, "templates": True,
+                         "package_installation": False, "terminal": "python-and-project-tools", "file_editor": True, "templates": True,
                          "github_oauth": True, "visual_builder": False}}
 
 @app.get("/api/auth/github/config")
@@ -494,7 +494,7 @@ def workspace_terminal(body: TerminalCommand, request: Request):
             output = output[-20000:]
         return {"exit_code": result.returncode, "output": output or "(no output)"}
     except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=408, detail="Command exceeded the 90-second limit.")
+        raise HTTPException(status_code=408, detail="Command exceeded the 180-second limit.")
     except FileNotFoundError:
         raise HTTPException(status_code=400, detail=f"Command not installed: {args[0]}")
 
