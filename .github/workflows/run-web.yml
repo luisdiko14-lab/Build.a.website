@@ -1,0 +1,150 @@
+name: Run Web
+
+on:
+  workflow_dispatch:
+    inputs:
+      workspace_name:
+        description: "Name for this NEXUS web session"
+        required: true
+        default: "NEXUS Web"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-reserved-web-tunnel
+  cancel-in-progress: false
+
+jobs:
+  run-web:
+    name: Build and run NEXUS Web
+    runs-on: ubuntu-latest
+    timeout-minutes: 280
+    env:
+      NEXUS_WORKSPACE_NAME: ${{ inputs.workspace_name }}
+      NEXUS_SESSION_MINUTES: "280"
+      STAFF_PASSWORD: ${{ secrets.STAFF_PASSWORD }}
+      GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
+
+    steps:
+      - name: Checkout NEXUS
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Restore all NEXUS package caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/pip
+            ~/.cache/pypoetry
+            ~/.cache/pnpm
+            ~/.cache/yarn
+            ~/.bun/install/cache
+            ~/.cache/composer
+          key: nexus-run-web-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'backend/requirements.txt') }}
+          restore-keys: |
+            nexus-run-web-${{ runner.os }}-
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build NEXUS website
+        run: npm run build
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Install Cloudflare cloudflared from signed APT repository
+        run: |
+          sudo mkdir -p --mode=0755 /usr/share/keyrings
+          curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' | sudo tee /etc/apt/sources.list.d/cloudflared.list
+          sudo apt-get update
+          sudo apt-get install -y cloudflared
+          cloudflared --version
+
+      - name: Verify reserved Cloudflare Tunnel secrets
+        env:
+          TUNNEL_ID: ${{ secrets.TUNNEL_ID }}
+          TUNNEL_SECRET: ${{ secrets.TUNNEL_SECRET }}
+        run: |
+          test -n "$TUNNEL_ID" || { echo "::error::Missing Actions secret TUNNEL_ID"; exit 1; }
+          test -n "$TUNNEL_SECRET" || { echo "::error::Missing Actions secret TUNNEL_SECRET"; exit 1; }
+          echo "Reserved Tunnel ID is configured."
+
+      - name: Start NEXUS API and web server
+        run: |
+          mkdir -p logs
+          nohup uvicorn app:app --app-dir backend --host 0.0.0.0 --port 8000 > logs/backend.log 2>&1 &
+          echo $! > backend.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail http://127.0.0.1:8000/api/health
+          curl --fail --silent http://127.0.0.1:8000/ >/dev/null
+
+      - name: Connect the reserved Cloudflare Tunnel
+        env:
+          TUNNEL_SECRET: ${{ secrets.TUNNEL_SECRET }}
+        run: |
+          nohup cloudflared tunnel run --token "$TUNNEL_SECRET" > logs/cloudflared.log 2>&1 &
+          echo $! > tunnel.pid
+          sleep 10
+          if ! kill -0 "$(cat tunnel.pid)" 2>/dev/null; then
+            cat logs/cloudflared.log
+            echo "::error::Cloudflare Tunnel failed to start."
+            exit 1
+          fi
+          echo "NEXUS Web is now connected to the reserved Tunnel hostname."
+
+      - name: Keep Run Web session online
+        run: |
+          echo "NEXUS Web session started: $NEXUS_WORKSPACE_NAME"
+          echo "Session target: 280 minutes; runner timeout includes startup and shutdown."
+          for minute in $(seq 1 265); do
+            sleep 60
+            curl --fail --silent http://127.0.0.1:8000/api/health >/dev/null || {
+              echo "::error::NEXUS web server health check failed."
+              tail -n 100 logs/backend.log || true
+              exit 1
+            }
+            kill -0 "$(cat tunnel.pid)" 2>/dev/null || {
+              echo "::error::Cloudflare Tunnel stopped."
+              tail -n 100 logs/cloudflared.log || true
+              exit 1
+            }
+            if [ "$((minute % 5))" -eq 0 ]; then
+              echo "NEXUS Web heartbeat: minute $minute / 265"
+            fi
+            if [ "$minute" -eq 250 ]; then
+              echo "::warning::NEXUS Web session will end in approximately 15 minutes."
+            fi
+          done
+
+      - name: Upload Run Web logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-run-web-logs-${{ github.run_id }}
+          path: logs/
+          if-no-files-found: warn
+          retention-days: 7
