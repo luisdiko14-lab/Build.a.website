@@ -3,7 +3,7 @@ import {
   Activity, ArrowUpRight, Bell, Blocks, Box, Check, ChevronDown, CircleHelp,
   Cloud, Code2, Command, FolderKanban, Gauge, Github, Globe2, HardDrive,
   LayoutDashboard, LifeBuoy, Plus, Search, Settings, Sparkles, Terminal,
-  UploadCloud, Users, Zap, Clock3, ExternalLink, Menu, X
+  UploadCloud, Users, Zap, Clock3, ExternalLink, Menu, X, Play, Save, Bug, Eye, ArrowLeft, RefreshCw
 } from 'lucide-react';
 
 const initialProjects = [
@@ -74,6 +74,29 @@ function SettingsPanel() {
     {message && <p className="settings-help" role="status">{message}</p>}
   </section>;
 }
+function WebEditor({ project, onBack, onSave }) {
+  const [source, setSource] = useState(project?.source || '<!doctype html>\\n<html>\\n<head><meta charset="utf-8"><title>My website</title></head>\\n<body><h1>Hello, NEXUS!</h1></body>\\n</html>');
+  const [preview, setPreview] = useState('');
+  const [logs, setLogs] = useState([{type:'info',text:'Debug console ready. Press Run to preview.'}]);
+  const [tab, setTab] = useState('code');
+  const [runKey, setRunKey] = useState(0);
+  const run = () => {
+    const bridge = '<script>window.addEventListener("error",e=>parent.postMessage({type:"nexus-log",level:"error",message:e.message},"*"));["log","warn","error"].forEach(k=>{const old=console[k];console[k]=function(){parent.postMessage({type:"nexus-log",level:k,message:Array.from(arguments).map(String).join(" ")},"*");old.apply(console,arguments)}});<\\/script>';
+    const html = /<\\/body>/i.test(source) ? source.replace(/<\\/body>/i, bridge+'</body>') : source+bridge;
+    setLogs([{type:'info',text:'Preview started.'}]); setPreview(html); setRunKey(v=>v+1); setTab('preview');
+  };
+  useEffect(() => { const receive = event => { if (event.data?.type === 'nexus-log') setLogs(items=>[...items.slice(-99),{type:event.data.level,text:event.data.message}]); }; window.addEventListener('message',receive); return () => window.removeEventListener('message',receive); }, []);
+  const save = () => { onSave({...project,source,updated:'Just now'}); setLogs(items=>[...items,{type:'success',text:'Saved in this browser.'}]); };
+  return <section className="editor-shell">
+    <div className="editor-toolbar"><button className="editor-back" onClick={onBack}><ArrowLeft size={15}/> Projects</button><div className="editor-project-name"><strong>{project?.name || 'Untitled website'}</strong><span>HTML · CSS · JS</span></div><div className="editor-actions"><button className="editor-button" onClick={save}><Save size={14}/> Save</button><button className="editor-run" onClick={run}><Play size={14}/> Debug / Run</button></div></div>
+    <div className="editor-workspace"><div className="editor-code-pane"><div className="editor-pane-title">index.html</div><textarea aria-label="Website source code" spellCheck="false" value={source} onChange={e=>setSource(e.target.value)}/></div>
+    <div className="editor-preview-pane"><div className="editor-tabs"><button onClick={()=>setTab('code')} className={tab==='code'?'selected':''}>Editor</button><button onClick={()=>setTab('preview')} className={tab==='preview'?'selected':''}>Preview</button><button onClick={()=>setTab('debug')} className={tab==='debug'?'selected':''}>Debug console</button><button onClick={run} className="editor-refresh"><RefreshCw size={13}/></button></div>
+    {tab==='preview' && <div className="preview-frame-wrap">{preview ? <iframe key={runKey} title="Website preview" sandbox="allow-scripts" srcDoc={preview}/> : <div className="editor-empty">Press Debug / Run to launch preview.</div>}</div>}
+    {tab==='code' && <div className="editor-empty"><Code2 size={26}/><strong>Code editor</strong><span>Edit the HTML, then run it to preview.</span></div>}
+    {tab==='debug' && <div className="debug-console"><div className="debug-console-head"><span>Console output</span><button onClick={()=>setLogs([])}>Clear</button></div>{logs.map((entry,i)=><div className={'debug-line '+entry.type} key={i}><span>{entry.type.toUpperCase()}</span><code>{entry.text}</code></div>)}</div>}</div></div>
+  </section>;
+}
+
 function StaffPanel() {
   const [password, setPassword] = useState('');
   const [status, setStatus] = useState('checking');
@@ -112,7 +135,8 @@ function StaffPanel() {
 
 function App() {
   const [active, setActive] = useState('Overview');
-  const [projects, setProjects] = useState(initialProjects);
+  const [projects, setProjects] = useState(() => { try { const saved = JSON.parse(localStorage.getItem('nexus-projects') || 'null'); return Array.isArray(saved) ? saved : initialProjects; } catch { return initialProjects; } });
+  const [selectedProject, setSelectedProject] = useState(null);
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [workspace, setWorkspace] = useState({ state: 'Checking', url: '', runId: null, updated: null });
@@ -136,11 +160,14 @@ function App() {
   }, []);
 
   const filtered = useMemo(() => projects.filter(p => p.name.toLowerCase().includes(query.toLowerCase())), [projects, query]);
+  const openProject = project => { setSelectedProject(project); setActive('Editor'); };
+  const saveProject = project => { setProjects(items => { const next = items.map(item => item.id === project.id ? project : item); localStorage.setItem('nexus-projects', JSON.stringify(next)); return next; }); setSelectedProject(project); };
   const createProject = () => {
     const name = window.prompt('What is your new website called?');
     if (!name?.trim()) return;
-    setProjects(items => [{ id: Date.now(), name: name.trim(), kind: 'HTML · CSS · JS', status: 'Draft', updated: 'Just now', color: 'violet', icon: '✦' }, ...items]);
-    setActive('Projects');
+    const project = { id: Date.now(), name: name.trim(), kind: 'HTML · CSS · JS', status: 'Draft', updated: 'Just now', color: 'violet', icon: '✦', source: '<!doctype html>\\n<html>\\n<head><title>'+name.trim()+'</title></head>\\n<body><h1>Hello, NEXUS!</h1></body>\\n</html>' };
+    setProjects(items => { const next = [project, ...items]; localStorage.setItem('nexus-projects', JSON.stringify(next)); return next; });
+    openProject(project);
   };
 
   return <div className="app-shell">
@@ -160,6 +187,7 @@ function App() {
       <div className="page-content">
         <section className="welcome-row"><div><div className="eyebrow"><Sparkles size={14}/> YOUR CREATIVE WORKSPACE</div><h1>{active === 'Overview' ? 'Good things start here.' : active}</h1><p>{active === 'Overview' ? 'Everything you need to create, build and ship your next idea.' : `Manage your NEXUS ${active.toLowerCase()}.`}</p></div><button className="primary-btn" onClick={createProject}><Plus size={17}/> New project</button></section>
 
+        {active === 'Editor' && <WebEditor key={selectedProject?.id || 'new'} project={selectedProject} onBack={()=>setActive('Projects')} onSave={saveProject}/>}
         {active === 'Settings' && <SettingsPanel/>}
         {active === 'Staff' && <StaffPanel/>}
         {active === 'Overview' && <div>
@@ -169,7 +197,7 @@ function App() {
         <div className="stats-grid"><div className="stat-card"><div className="stat-icon purple"><FolderKanban size={18}/></div><div className="stat-label">Total projects</div><div className="stat-value">{projects.length}<span> projects</span></div><div className="stat-note">Ready for your next idea</div></div><div className="stat-card"><div className="stat-icon cyan"><Globe2 size={18}/></div><div className="stat-label">Published websites</div><div className="stat-value">0<span> live</span></div><div className="stat-note">Your launches will show here</div></div><div className="stat-card"><div className="stat-icon green"><Activity size={18}/></div><div className="stat-label">Workspace API</div><div className="stat-value api-value">{apiState}<span/></div><div className="stat-note">{apiState === 'Connected' ? 'Backend health check passed' : 'Start the Actions workspace to connect'}</div></div><div className="stat-card"><div className="stat-icon orange"><Clock3 size={18}/></div><div className="stat-label">Session length</div><div className="stat-value">280<span> min</span></div><div className="stat-note">Manual workflow dispatch</div></div></div>
 
         <section className="section-heading projects-heading"><div><h3>Recent projects</h3><p>Pick up where you left off.</p></div><button className="icon-text-btn" onClick={createProject}><Plus size={16}/> Add project</button></section>
-        <div className="projects-grid">{filtered.map(project => <article className="project-card" key={project.id}><div className={`project-thumb thumb-${project.color}`}><div className="thumb-window"><div className="window-dots"><i/><i/><i/></div><div className="thumb-layout"><div/><div/><div/><div/></div></div><span className="project-glyph">{project.icon}</span></div><div className="project-info"><div className="project-title-row"><h4>{project.name}</h4><button className="icon-btn tiny"><ArrowUpRight size={15}/></button></div><div className="project-meta">{project.kind}</div><div className="project-bottom"><span className={`status ${project.status === 'Published' ? 'published' : ''}`}><i/>{project.status}</span><span>{project.updated}</span></div></div></article>)}
+        <div className="projects-grid">{filtered.map(project => <article className="project-card editor-project-card" key={project.id} onClick={()=>openProject(project)} role="button" tabIndex={0}><div className={`project-thumb thumb-${project.color}`}><div className="thumb-window"><div className="window-dots"><i/><i/><i/></div><div className="thumb-layout"><div/><div/><div/><div/></div></div><span className="project-glyph">{project.icon}</span></div><div className="project-info"><div className="project-title-row"><h4>{project.name}</h4><button className="icon-btn tiny"><ArrowUpRight size={15}/></button></div><div className="project-meta">{project.kind}</div><div className="project-bottom"><span className={`status ${project.status === 'Published' ? 'published' : ''}`}><i/>{project.status}</span><span>{project.updated}</span></div></div></article>)}
           <button className="new-project-card" onClick={createProject}><div className="new-plus"><Plus size={21}/></div><strong>Start something new</strong><span>Blank project or template</span></button>
         </div>
 
