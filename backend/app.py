@@ -91,7 +91,7 @@ def workspace():
 def config():
     return {"product": "NEXUS", "preview_base_path": "/web/",
             "features": {"workspace_monitor": True, "staff_auth": True,
-                         "package_installation": True, "terminal": True, "file_editor": True, "templates": True,
+                         "package_installation": False, "terminal": "read-only", "file_editor": True, "templates": True,
                          "github_oauth": True, "visual_builder": False}}
 
 @app.get("/api/auth/github/config")
@@ -206,7 +206,7 @@ def staff_logout(response: Response):
 WORKSPACES = Path(os.getenv("NEXUS_WORKSPACES", "/tmp/nexus-workspaces")).resolve()
 WORKSPACES.mkdir(parents=True, exist_ok=True)
 MAX_FILE_BYTES = 1_000_000
-ALLOWED_TERMINAL = {"pwd", "ls", "tree", "cat", "head", "tail", "mkdir", "touch", "cp", "mv", "rm", "npm", "npx", "pnpm", "yarn", "bun", "python", "python3", "pip", "pip3", "poetry", "composer", "git", "node", "pytest"}
+ALLOWED_TERMINAL = {"pwd", "ls", "tree", "cat", "head", "tail"}
 
 class FileWrite(BaseModel):
     project: str = Field(min_length=1, max_length=80)
@@ -280,7 +280,7 @@ def workspace_terminal(body: TerminalCommand, request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid command quoting.") from exc
     if not args or args[0] not in ALLOWED_TERMINAL:
-        raise HTTPException(status_code=400, detail="Command not allowed. Available commands: " + ", ".join(sorted(ALLOWED_TERMINAL)))
+        raise HTTPException(status_code=403, detail="This terminal is currently read-only. Destructive commands and code/package execution are disabled until commands run inside an isolated per-user sandbox. Available commands: " + ", ".join(sorted(ALLOWED_TERMINAL)))
     if any(token in body.command for token in (";", "&&", "||", "|", ">", "<", "`", "$(", "\\n")):
         raise HTTPException(status_code=400, detail="Shell operators are disabled. Run one command at a time.")
     root = _project_dir(body.project)
