@@ -72,3 +72,40 @@
 .editor-project-card{cursor:pointer}.editor-project-card:hover{border-color:#a78bfa88;transform:translateY(-2px)}
 @media(max-width:850px){.editor-workspace{grid-template-columns:1fr}.editor-code-pane{border-right:0;border-bottom:1px solid var(--line)}.editor-code-pane textarea{min-height:300px}.editor-preview-pane{min-height:400px}.editor-toolbar{flex-wrap:wrap}.editor-project-name{min-width:100px}}
 @media(max-width:560px){.editor-actions{width:100%}.editor-actions button{flex:1}.editor-back{padding:7px}.editor-toolbar{gap:9px}}
+
+
+/* NEXUS multi-file workspace IDE */
+.ide-shell{margin:8px 0 24px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#101321;min-height:650px}
+.ide-top{height:56px;display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--line);background:#171a2a}
+.ide-top>div{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}.ide-top b{font-size:11px}.ide-top small{font-size:9px;color:var(--muted)}
+.ide-top button,.ide-files-head button,.ide-terminal-head button,.ide-preview-head button{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:#ffffff08;color:#d9d8e5;padding:7px 9px;border-radius:7px;font-size:10px}
+.ide-top .ide-run{background:#8069e8;border-color:#8069e8;color:white}
+.ide-body{display:grid;grid-template-columns:190px minmax(0,1fr);min-height:590px}
+.ide-files{border-right:1px solid var(--line);background:#141827;padding:12px 8px}
+.ide-files-head{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 12px;color:#8f94a8;font-size:9px;letter-spacing:1px;font-weight:700}
+.ide-files-head button{padding:4px}
+.ide-files>button{display:flex;align-items:center;gap:8px;width:100%;padding:8px;border:0;border-radius:6px;background:transparent;color:#aeb3c5;text-align:left;font-size:10px}
+.ide-files>button.active,.ide-files>button:hover{background:#9b83fa20;color:#d4c8ff}
+.ide-main{display:flex;min-width:0;flex-direction:column}
+.ide-tab{height:37px;display:flex;align-items:center;gap:8px;padding:0 13px;background:#191d2e;border-bottom:1px solid var(--line);font-size:10px;color:#cfc9e9}
+.ide-tab span{margin-left:auto;color:#9b91c6;font-size:9px}
+.ide-editor-preview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:360px;flex:1}
+.ide-code{min-width:0;border-right:1px solid var(--line);background:#0c1020}
+.ide-code textarea{display:block;width:100%;height:100%;min-height:360px;resize:vertical;border:0;outline:0;background:transparent;color:#d8d9e8;padding:16px;font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2;white-space:pre;overflow:auto}
+.ide-preview{display:flex;min-width:0;flex-direction:column;background:#f4f4f6}
+.ide-preview-head{height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;background:#1b2032;color:#9da4b8;font-size:9px;letter-spacing:1px}
+.ide-preview-head button{padding:4px}
+.ide-preview iframe{width:100%;height:100%;min-height:325px;border:0;background:white}
+.ide-preview-empty{display:grid;place-items:center;min-height:325px;color:#707487;font-size:11px}
+.ide-terminal{height:190px;display:flex;flex-direction:column;border-top:1px solid var(--line);background:#0b0e18}
+.ide-terminal-head{height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid #ffffff12;color:#a9a3c9;font-size:9px;letter-spacing:1px}
+.ide-terminal-head span{display:flex;align-items:center;gap:7px}
+.ide-terminal-head button{padding:4px 7px}
+.ide-terminal-output{flex:1;overflow:auto;padding:8px 12px}
+.ide-terminal-output pre{margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;color:#b9c2d4;font:10px/1.5 ui-monospace,monospace}
+.ide-terminal-output pre.command{color:#bba8ff}.ide-terminal-output pre.error{color:#ff8b9a}
+.ide-terminal form{height:38px;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid #ffffff12}
+.ide-terminal form span{color:#a995ff}.ide-terminal form input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:#f2f2fa;font:11px ui-monospace,monospace}
+.ide-terminal form button{border:0;border-radius:5px;background:#8069e8;color:white;padding:5px 10px;font-size:9px}
+.ide-terminal form button:disabled{opacity:.5}
+@media(max-width:760px){.ide-body{grid-template-columns:125px minmax(0,1fr)}.ide-editor-preview{grid-template-columns:1fr}.ide-code textarea{min-height:300px}.ide-preview iframe{min-height:280px}.ide-preview{min-height:300px}.ide-shell{min-height:700px}.ide-top{gap:6px;padding:0 7px}.ide-top button{padding:6px;font-size:9px}}
